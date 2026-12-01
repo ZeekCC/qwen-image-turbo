@@ -81,7 +81,9 @@ case "${TORCH_VERSION:-2.7.1}" in
 esac
 # torch_npu 导入时会 import yaml / numpy，但它不会自动带这些依赖，缺了会报
 # "Failed to load the backend extension: torch_npu"，看起来像驱动问题，其实只是缺包。
-pip install -q numpy pyyaml decorator attrs psutil || exit 1
+# numpy 必须 < 2：CANN 8.2.RC1 的 TBE/AOE Python 适配层还在用 np.float_，
+# NumPy 2.x 删了这个符号，会在 NPU 初始化时报 SetPrecisionMode 500001 / GEInitialize failed。
+pip install -q "numpy<2" pyyaml decorator attrs psutil || exit 1
 if python -c "import torch, torch_npu" 2>/dev/null; then
     python -c "import torch, torch_npu; print('已有：torch', torch.__version__, 'torch_npu', torch_npu.__version__)"
 else
@@ -145,6 +147,13 @@ pip install -U "transformers>=5.17" accelerate safetensors pillow \
     || pip install -U "transformers>=4.57" accelerate safetensors pillow || exit 1
 python -c "import diffusers, transformers; from diffusers import QwenImage21Pipeline; print('diffusers', diffusers.__version__, '| transformers', transformers.__version__)" || {
     echo "diffusers/transformers 装好但 QwenImage21Pipeline 仍不可用，把上面的报错贴出来"; exit 1; }
+
+# 兜底：装 diffusers/transformers 时可能把 numpy 又升到 2.x，这里再压回 1.x
+if ! python -c "import numpy, sys; sys.exit(0 if int(numpy.__version__.split('.')[0]) < 2 else 1)" 2>/dev/null; then
+    echo "numpy 被升到 2.x，CANN 会初始化失败，压回 1.x"
+    pip install -q "numpy==1.26.4" || exit 1
+fi
+python -c "import numpy; print('numpy', numpy.__version__)"
 
 say "4. 权重（diffusers 目录格式，约 32 GB）"
 if [ -f "$MODEL_DIR/model_index.json" ]; then
