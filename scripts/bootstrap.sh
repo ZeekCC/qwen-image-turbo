@@ -73,6 +73,9 @@ eval "$(conda shell.bash hook)"
 conda activate "$ENV_PREFIX" || { echo "激活失败"; exit 1; }
 
 say "2. torch + torch_npu"
+# torch_npu 导入时会 import yaml / numpy，但它不会自动带这些依赖，缺了会报
+# "Failed to load the backend extension: torch_npu"，看起来像驱动问题，其实只是缺包。
+pip install -q numpy pyyaml decorator attrs psutil || exit 1
 if python -c "import torch, torch_npu" 2>/dev/null; then
     python -c "import torch, torch_npu; print('已有：torch', torch.__version__, 'torch_npu', torch_npu.__version__)"
 else
