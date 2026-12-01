@@ -106,11 +106,18 @@ EOF
         echo "torch_npu 装了但 NPU 不可用，先别继续"; exit 1; }
 fi
 
-say "3. diffusers（要源码版，才有 QwenImage21Pipeline）"
-pip install "git+https://github.com/huggingface/diffusers.git" || exit 1
-pip install "transformers>=4.57" accelerate safetensors pillow || exit 1
-python -c "from diffusers import QwenImage21Pipeline; print('QwenImage21Pipeline ok')" || {
-    echo "diffusers 里没有 QwenImage21Pipeline，检查是否装成了 PyPI 上的旧版"; exit 1; }
+say "3. diffusers + transformers"
+# 先试 PyPI 发布版（走国内镜像，几秒）；只有发布版缺 QwenImage21Pipeline 时才退回源码克隆。
+pip install -U diffusers || exit 1
+if ! python -c "from diffusers import QwenImage21Pipeline" 2>/dev/null; then
+    echo "PyPI 版 diffusers 不含 QwenImage21Pipeline，改装源码版（要克隆 GitHub，可能很慢）"
+    pip install "git+https://github.com/huggingface/diffusers.git" || exit 1
+fi
+# Qwen 文本编码器是 Qwen3.5-VL，需要较新的 transformers
+pip install -U "transformers>=5.17" accelerate safetensors pillow \
+    || pip install -U "transformers>=4.57" accelerate safetensors pillow || exit 1
+python -c "import diffusers, transformers; from diffusers import QwenImage21Pipeline; print('diffusers', diffusers.__version__, '| transformers', transformers.__version__)" || {
+    echo "diffusers/transformers 装好但 QwenImage21Pipeline 仍不可用，把上面的报错贴出来"; exit 1; }
 
 say "4. 权重（diffusers 目录格式，约 32 GB）"
 if [ -f "$MODEL_DIR/model_index.json" ]; then
