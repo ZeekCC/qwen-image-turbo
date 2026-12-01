@@ -32,6 +32,11 @@ export CONDA_PKGS_DIRS="$CACHE_ROOT/conda_pkgs"
 export TMPDIR="$CACHE_ROOT/tmp"
 export MODELSCOPE_CACHE="$CACHE_ROOT/modelscope"
 export HF_HOME="$CACHE_ROOT/huggingface"
+
+# pip 默认走官方 PyPI，国内常见 10~50 kB/s。用国内镜像（可用 PIP_INDEX_URL 覆盖）。
+# 注意用环境变量而不是 pip config：共用账号的 ~/.config/pip/pip.conf 会影响所有实习生。
+export PIP_INDEX_URL="${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+export PIP_DEFAULT_TIMEOUT="${PIP_DEFAULT_TIMEOUT:-60}"
 CHECK_ONLY=0
 [ "${1:-}" = "--check" ] && CHECK_ONLY=1
 
