@@ -110,8 +110,20 @@ say "3. diffusers + transformers"
 # 先试 PyPI 发布版（走国内镜像，几秒）；只有发布版缺 QwenImage21Pipeline 时才退回源码克隆。
 pip install -U diffusers || exit 1
 if ! python -c "from diffusers import QwenImage21Pipeline" 2>/dev/null; then
-    echo "PyPI 版 diffusers 不含 QwenImage21Pipeline，改装源码版（要克隆 GitHub，可能很慢）"
-    pip install "git+https://github.com/huggingface/diffusers.git" || exit 1
+    if [ "${ALLOW_SOURCE_BUILD:-0}" = "1" ]; then
+        echo "显式允许源码安装，开始克隆 GitHub（可能很慢）"
+        pip install "git+https://github.com/huggingface/diffusers.git" || exit 1
+    else
+        cat <<'EOF'
+PyPI 版 diffusers 里没有 QwenImage21Pipeline，脚本不会自动去 clone GitHub（这台机器很慢）。
+
+依次尝试：
+  1) pip index versions diffusers            # 看有没有更新版本
+  2) pip install -U "diffusers==<更高版本>"
+  3) 确实需要源码时再显式打开：ALLOW_SOURCE_BUILD=1 bash scripts/bootstrap.sh
+EOF
+        exit 3
+    fi
 fi
 # Qwen 文本编码器是 Qwen3.5-VL，需要较新的 transformers
 pip install -U "transformers>=5.17" accelerate safetensors pillow \
