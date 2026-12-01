@@ -13,8 +13,13 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# 服务器专属路径（不入库）
+if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$REPO_DIR/scripts/env.local.sh"
+fi
 LOG_DIR="${LOG_DIR:-$HOME/gaoang/logs}"
-MODEL="${MODEL:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}"
+MODEL="${MODEL:-${MODEL_DIR:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}}"
 SESSION="${SESSION:-gaoang_gen}"
 SOCKET="${SOCKET:-gaoang}"
 RUNNER="$LOG_DIR/_go_runner.sh"

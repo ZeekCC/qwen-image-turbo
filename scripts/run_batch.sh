@@ -17,11 +17,16 @@ set -u
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib_npu.sh
 . "$REPO_DIR/scripts/lib_npu.sh"
+# 服务器专属路径（不入库）
+if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$REPO_DIR/scripts/env.local.sh"
+fi
 
 N="${N:-2}"
 CARDS="${CARDS:-auto}"
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-8000}"
-MODEL="${MODEL:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}"
+MODEL="${MODEL:-${MODEL_DIR:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}}"
 OUT_DIR="${OUT_DIR:-$HOME/gaoang/outputs/dataset_v1}"
 LOG_DIR="${LOG_DIR:-$HOME/gaoang/logs}"
 mkdir -p "$LOG_DIR"

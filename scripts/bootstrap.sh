@@ -11,8 +11,15 @@
 
 set -u
 
-ROOT="${ROOT:-$HOME/gaoang}"
-ENV_PREFIX="${ENV_PREFIX:-$ROOT/environments/qwen-comfy}"
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# 服务器专属路径（不入库）：存在则覆盖下面的默认值
+if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$REPO_DIR/scripts/env.local.sh"
+fi
+
+ROOT="${ROOT:-${DATA_ROOT:-$HOME/gaoang}}"
+ENV_PREFIX="${ENV_PREFIX:-$ROOT/environments/qwen-npu}"
 MODEL_DIR="${MODEL_DIR:-$ROOT/models/Qwen-Image-2.1-Turbo}"
 MODEL_ID="${MODEL_ID:-Qwen/Qwen-Image-2.1-Turbo}"
 CHECK_ONLY=0
@@ -53,21 +60,29 @@ say "2. torch + torch_npu"
 if python -c "import torch, torch_npu" 2>/dev/null; then
     python -c "import torch, torch_npu; print('已有：torch', torch.__version__, 'torch_npu', torch_npu.__version__)"
 else
-    if [ -z "${TORCH_NPU_WHEEL:-}" ]; then
+    if [ -z "${TORCH_NPU_WHEEL:-}" ] && [ -z "${TORCH_NPU_PKG:-}" ]; then
         cat <<'EOF'
-当前环境没有可用的 torch_npu，脚本不会自己猜版本。请先确认：
+当前环境没有可用的 torch_npu，脚本不会自己猜版本。
 
-  1) CANN 版本：cat /usr/local/Ascend/ascend-toolkit/latest/version.cfg
-  2) CPU 架构：uname -m
-  3) 到昇腾社区「PyTorch 安装指南」按 CANN 版本取对应 torch_npu whl
+CANN 8.2.RC1 的官方配套是 torch 2.7.1 + torch_npu 2.7.1.post6，二选一：
 
-然后重跑：
-  TORCH_NPU_WHEEL=/path/to/torch_npu-<ver>-cp310-cp310-linux-<arch>.whl bash scripts/bootstrap.sh
+  # 方式一：直接给包名（PyPI 能拉到就用这个）
+  TORCH_NPU_PKG="torch-npu==2.7.1.post6" bash scripts/bootstrap.sh
+
+  # 方式二：给本地/内网 whl
+  TORCH_NPU_WHEEL=/path/to/torch_npu-2.7.1.post6-cp310-cp310-linux-aarch64.whl bash scripts/bootstrap.sh
+
+拉不到 2.7.1 时退回旧线：torch 2.1.0 + torch-npu 2.1.0.post13（同属 CANN 8.0~8.2 可用区间，
+但新版 diffusers 可能要求更高 torch）。
 EOF
         exit 2
     fi
-    pip install torch==2.1.0 torchvision==0.16.0 --index-url https://download.pytorch.org/whl/cpu || exit 1
-    pip install "$TORCH_NPU_WHEEL" || exit 1
+    pip install "torch==${TORCH_VERSION:-2.7.1}" || exit 1
+    if [ -n "${TORCH_NPU_PKG:-}" ]; then
+        pip install "$TORCH_NPU_PKG" || exit 1
+    else
+        pip install "$TORCH_NPU_WHEEL" || exit 1
+    fi
     python -c "import torch, torch_npu; assert torch.npu.is_available(); print('npu ok')" || {
         echo "torch_npu 装了但 NPU 不可用，先别继续"; exit 1; }
 fi
