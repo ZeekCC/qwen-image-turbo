@@ -31,7 +31,8 @@ say "0. 机器信息"
 uname -m
 npu-smi info 2>/dev/null | head -6 || echo "npu-smi 不可用"
 echo "CANN: $(head -3 /usr/local/Ascend/ascend-toolkit/latest/version.cfg 2>/dev/null | tr '\n' ' ')"
-echo "磁盘: $(df -h "$HOME" | tail -1)"
+echo "目标盘: $(df -h "$(dirname "$MODEL_DIR")" 2>/dev/null | tail -1)"
+echo "家目录: $(df -h "$HOME" | tail -1)"
 
 if [ "$CHECK_ONLY" = "1" ]; then
     say "1. 现有环境"
