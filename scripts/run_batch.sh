@@ -26,9 +26,9 @@ fi
 N="${N:-2}"
 CARDS="${CARDS:-auto}"
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-8000}"
-MODEL="${MODEL:-${MODEL_DIR:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}}"
-OUT_DIR="${OUT_DIR:-$HOME/gaoang/outputs/dataset_v1}"
-LOG_DIR="${LOG_DIR:-$HOME/gaoang/logs}"
+MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
+OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v1}"
+LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
 mkdir -p "$LOG_DIR"
 
 if [ "$CARDS" = "auto" ]; then

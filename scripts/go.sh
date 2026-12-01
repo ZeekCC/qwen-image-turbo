@@ -18,8 +18,8 @@ if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
     # shellcheck disable=SC1091
     . "$REPO_DIR/scripts/env.local.sh"
 fi
-LOG_DIR="${LOG_DIR:-$HOME/gaoang/logs}"
-MODEL="${MODEL:-${MODEL_DIR:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}}"
+LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
+MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
 SESSION="${SESSION:-gaoang_gen}"
 SOCKET="${SOCKET:-gaoang}"
 RUNNER="$LOG_DIR/_go_runner.sh"

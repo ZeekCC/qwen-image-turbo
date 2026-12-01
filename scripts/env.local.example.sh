@@ -4,7 +4,7 @@
 #   cp scripts/env.local.example.sh scripts/env.local.sh
 #   vi scripts/env.local.sh
 
-export DATA_ROOT=/data_1/ctuav_shixi/gaoang
+export DATA_ROOT=/data_1/shixi/shixi_gaoang
 
 # conda 环境（约 8 GB）
 export ENV_PREFIX=$DATA_ROOT/environments/qwen-npu
