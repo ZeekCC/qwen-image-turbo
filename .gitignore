@@ -52,3 +52,4 @@ Thumbs.db
 
 # ---------- 临时同步包（git bundle） ----------
 *.bundle
+*.bundle.txt
