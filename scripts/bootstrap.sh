@@ -73,6 +73,12 @@ eval "$(conda shell.bash hook)"
 conda activate "$ENV_PREFIX" || { echo "激活失败"; exit 1; }
 
 say "2. torch + torch_npu"
+# torchvision 与 torch 严格配套：Qwen3-VL 的 processor 导入时会检查它
+case "${TORCH_VERSION:-2.7.1}" in
+    2.7.*) TV_VERSION="0.22.1" ;;
+    2.1.*) TV_VERSION="0.16.1" ;;
+    *)     TV_VERSION="" ;;
+esac
 # torch_npu 导入时会 import yaml / numpy，但它不会自动带这些依赖，缺了会报
 # "Failed to load the backend extension: torch_npu"，看起来像驱动问题，其实只是缺包。
 pip install -q numpy pyyaml decorator attrs psutil || exit 1
@@ -105,6 +111,15 @@ EOF
     python -c "import torch, torch_npu; assert torch.npu.is_available(); print('npu ok')" || {
         echo "torch_npu 装了但 NPU 不可用，先别继续"; exit 1; }
 fi
+
+if ! python -c "import torchvision" 2>/dev/null; then
+    if [ -n "$TV_VERSION" ]; then
+        pip install "torchvision==$TV_VERSION" || exit 1
+    else
+        pip install torchvision || exit 1
+    fi
+fi
+python -c "import torchvision; print('torchvision', torchvision.__version__)" || exit 1
 
 say "3. diffusers + transformers"
 # 先试 PyPI 发布版（走国内镜像，几秒）；只有发布版缺 QwenImage21Pipeline 时才退回源码克隆。
