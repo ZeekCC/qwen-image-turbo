@@ -11,8 +11,14 @@
 """
 
 import argparse
+import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from env_local import default_model, default_out, load_env_local  # noqa: E402
+
+load_env_local()
 
 SAMPLE_PROMPT = (
     "无人机航拍照片，约120米高度，45°斜俯视，等效24mm广角，路面纵向延伸至画面上方并消失在远端，"
@@ -25,14 +31,18 @@ SAMPLE_PROMPT = (
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default=str(Path.home() / "gaoang/models/Qwen-Image-2.1-Turbo"))
+    ap.add_argument("--model", default=default_model())
     ap.add_argument("--prompt", default=SAMPLE_PROMPT)
     ap.add_argument("--width", type=int, default=2400)
     ap.add_argument("--height", type=int, default=1792)
     ap.add_argument("--seed", type=int, default=12345)
     ap.add_argument("--steps", type=int, default=None)
-    ap.add_argument("--out", default=str(Path.home() / "gaoang/outputs/smoke"))
+    ap.add_argument("--out", default=str(Path(default_out()).parent / "smoke"))
     args = ap.parse_args()
+
+    if not Path(args.model).expanduser().is_dir():
+        sys.exit(f"模型目录不存在：{args.model}\n"
+                 "先跑：bash scripts/bootstrap.sh（会下载 diffusers 目录格式的权重）")
 
     import torch
     import torch_npu  # noqa: F401
@@ -43,7 +53,11 @@ def main():
     from diffusers import QwenImage21Pipeline  # 版本不对会在这里报错
 
     t0 = time.time()
-    pipe = QwenImage21Pipeline.from_pretrained(args.model, torch_dtype=torch.bfloat16).to("npu:0")
+    try:  # 新版 diffusers 用 dtype，旧版用 torch_dtype
+        pipe = QwenImage21Pipeline.from_pretrained(args.model, dtype=torch.bfloat16)
+    except TypeError:
+        pipe = QwenImage21Pipeline.from_pretrained(args.model, torch_dtype=torch.bfloat16)
+    pipe = pipe.to("npu:0")
     pipe.set_progress_bar_config(disable=True)
     print(f"模型加载 {time.time() - t0:.1f}s，占用 HBM "
           f"{torch.npu.memory_allocated() / 2**30:.1f} GB")

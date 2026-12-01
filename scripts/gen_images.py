@@ -27,6 +27,11 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from env_local import default_model, default_out, load_env_local  # noqa: E402
+
+load_env_local()
+
 # ---------------------------------------------------------------- 组合变量
 
 # 5 个机位：高度/俯角/路面走向不同，用来制造构图差异（换种子不会带来这个）。
@@ -144,7 +149,10 @@ def load_pipeline(model_dir, device, dtype_name, vae_tiling, offload):
         sys.exit(f"diffusers 里没有 QwenImage21Pipeline（{exc}）。需要源码版：\n"
                  "  pip install git+https://github.com/huggingface/diffusers.git")
 
-    pipe = QwenImage21Pipeline.from_pretrained(model_dir, torch_dtype=dtype)
+    try:  # 新版 diffusers 用 dtype，旧版用 torch_dtype
+        pipe = QwenImage21Pipeline.from_pretrained(model_dir, dtype=dtype)
+    except TypeError:
+        pipe = QwenImage21Pipeline.from_pretrained(model_dir, torch_dtype=dtype)
     pipe = pipe.to(device)
     pipe.set_progress_bar_config(disable=True)
     if vae_tiling:
@@ -193,9 +201,9 @@ def generate(pipe, torch, item, args):
 def main():
     here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description="Qwen-Image-2.1-Turbo 批量出图（diffusers）")
-    ap.add_argument("--model", default=str(Path.home() / "gaoang/models/Qwen-Image-2.1-Turbo"))
+    ap.add_argument("--model", default=default_model())
     ap.add_argument("--scenes", default=str(here.parent / "prompts" / "scenes.csv"))
-    ap.add_argument("--out", default=str(Path.home() / "gaoang" / "outputs" / "dataset_v1"))
+    ap.add_argument("--out", default=default_out())
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--dtype", choices=["bf16", "fp16"], default="bf16")
     ap.add_argument("--width", type=int, default=2400)
