@@ -53,3 +53,14 @@ Thumbs.db
 # ---------- 临时同步包（git bundle） ----------
 *.bundle
 *.bundle.txt
+
+# ---------- 服务器/账号相关说明（含路径与个人信息，不入库） ----------
+共用账号 ctuav_shixi 的注意事项.md
+Bundle同步流程.md
+Git同步流程.md
+
+# ---------- 本地临时素材（第三方文章转载、机器快照，不入库） ----------
+model-info.md
+显卡info.md
+.trae/
+.screenshots/
