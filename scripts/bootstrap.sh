@@ -83,7 +83,9 @@ esac
 # "Failed to load the backend extension: torch_npu"，看起来像驱动问题，其实只是缺包。
 # numpy 必须 < 2：CANN 8.2.RC1 的 TBE/AOE Python 适配层还在用 np.float_，
 # NumPy 2.x 删了这个符号，会在 NPU 初始化时报 SetPrecisionMode 500001 / GEInitialize failed。
-pip install -q "numpy<2" pyyaml decorator attrs psutil || exit 1
+# scipy/absl-py/cffi/protobuf/sympy 也是该适配层的依赖，缺任何一个都是同一个 500001。
+pip install -q "numpy<2" pyyaml decorator attrs psutil \
+    "scipy==1.13.1" absl-py cffi protobuf sympy || exit 1
 if python -c "import torch, torch_npu" 2>/dev/null; then
     python -c "import torch, torch_npu; print('已有：torch', torch.__version__, 'torch_npu', torch_npu.__version__)"
 else
