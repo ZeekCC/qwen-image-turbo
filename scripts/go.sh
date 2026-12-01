@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# 一键跑：在独立的 tmux 会话里「动态挑卡起实例 → 分片出图 → 汇总统计」。
+# 一键跑：在独立 tmux 会话里「动态挑 2 张卡 → 分片出图 → 汇总统计」。
 # 断线、关窗口、SSH 掉线都不影响；重新执行同一条命令即回到会话。
 #
 # 用法：
 #   bash scripts/go.sh                  # A+B 全量 400 张
-#   bash scripts/go.sh --task A         # 只跑任务 A（参数原样传给 comfy_batch.py）
+#   bash scripts/go.sh --task A         # 只跑任务 A（参数原样传给 gen_images.py）
 #   bash scripts/go.sh --limit 5        # 每片先出 5 张试跑
 #   SESSION=myrun bash scripts/go.sh    # 换会话名
 #
-# tmux 用独立 socket（-L gaoang），不会和别的实习生共用同一套会话命名空间。
+# tmux 用独立 socket（-L gaoang），不与同账号其他实习生的会话撞名。
 
 set -u
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 LOG_DIR="${LOG_DIR:-$HOME/gaoang/logs}"
+MODEL="${MODEL:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}"
 SESSION="${SESSION:-gaoang_gen}"
 SOCKET="${SOCKET:-gaoang}"
 RUNNER="$LOG_DIR/_go_runner.sh"
@@ -22,8 +23,15 @@ mkdir -p "$LOG_DIR"
 
 if ! command -v tmux >/dev/null 2>&1; then
     echo "没有 tmux。二选一："
-    echo "  conda install -y -c conda-forge tmux   # 装在自己环境里"
+    echo "  conda install -y -c conda-forge tmux     # 装在自己环境里"
     echo "  或找运维装系统包（不要自己 yum/apt 动全局）"
+    exit 1
+fi
+
+if [ ! -f "$MODEL/model_index.json" ]; then
+    echo "模型目录不对：$MODEL"
+    echo "需要 diffusers 目录格式（含 model_index.json），不是 ComfyUI 单文件。"
+    echo "先跑：bash scripts/bootstrap.sh"
     exit 1
 fi
 
@@ -33,10 +41,7 @@ else
     cat > "$RUNNER" <<EOF
 #!/usr/bin/env bash
 cd "$REPO_DIR" || exit 1
-echo "[$(date '+%F %T')] 开始：动态挑卡 + 起实例"
-bash scripts/start_comfy.sh || { echo "实例没起来，停在这里，看 logs/comfy_*.log"; exec bash; }
-echo
-echo "[$(date '+%F %T')] 开始批量"
+echo "[$(date '+%F %T')] 开始批量（动态挑卡）"
 WAIT=1 bash scripts/run_batch.sh $*
 echo
 echo "[$(date '+%F %T')] 全部结束。产物：$HOME/gaoang/outputs/dataset_v1"

@@ -1,60 +1,56 @@
 #!/usr/bin/env bash
-# 按 start_comfy.sh 实际选中的卡启动批量出图，一卡一个分片。
+# 批量出图：动态挑 N 张最空的卡（默认 2 张），一卡一个进程、一卡一个分片。
 #
 # 用法：
 #   bash scripts/run_batch.sh                 # A+B 全量 400 张
 #   bash scripts/run_batch.sh --task A        # 只跑任务 A
 #   bash scripts/run_batch.sh --limit 5       # 每片只跑 5 张（试跑）
-#   API_JSON=~/gaoang/workflows/xxx.json bash scripts/run_batch.sh
+#   N=3 bash scripts/run_batch.sh             # 用 3 张卡
+#   CARDS="4 6" bash scripts/run_batch.sh     # 指定卡号，跳过自动挑选
+#   WAIT=1 bash scripts/run_batch.sh          # 前台等全部结束并统计（go.sh 用）
 #
-# 前置：bash scripts/start_comfy.sh 已把卡号写进 logs/active_cards。
+# 单个进程调试（不用本脚本）：
+#   ASCEND_RT_VISIBLE_DEVICES=4 python scripts/gen_images.py --device npu:0 --limit 1
 
 set -u
 
-LOG_DIR="${LOG_DIR:-$HOME/gaoang/logs}"
-OUT_DIR="${OUT_DIR:-$HOME/gaoang/outputs/dataset_v1}"
-API_JSON="${API_JSON:-$HOME/gaoang/workflows/qwen_turbo_t2i_api.json}"
-PORT_BASE="${PORT_BASE:-8188}"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/lib_npu.sh
+. "$REPO_DIR/scripts/lib_npu.sh"
 
-CARDS_FILE="$LOG_DIR/active_cards"
-if [ ! -s "$CARDS_FILE" ]; then
-    echo "找不到 $CARDS_FILE，先跑：bash scripts/start_comfy.sh"
-    exit 1
-fi
-if [ ! -f "$API_JSON" ]; then
-    echo "找不到 API 工作流：$API_JSON"
-    echo "在 ComfyUI 里「工作流 → 导出(API)」后传到该路径，或用 API_JSON=... 指定"
-    exit 1
-fi
+N="${N:-2}"
+CARDS="${CARDS:-auto}"
+SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-8000}"
+MODEL="${MODEL:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}"
+OUT_DIR="${OUT_DIR:-$HOME/gaoang/outputs/dataset_v1}"
+LOG_DIR="${LOG_DIR:-$HOME/gaoang/logs}"
+mkdir -p "$LOG_DIR"
 
-# 只保留真正响应 HTTP 的实例，分片数必须等于可用实例数，否则会有分片没人跑
-READY=""
-for card in $(cat "$CARDS_FILE"); do
-    if curl -s --max-time 3 "http://127.0.0.1:$((PORT_BASE + card))/system_stats" >/dev/null 2>&1; then
-        READY="$READY $card"
-    else
-        echo "  [卡$card] 端口 $((PORT_BASE + card)) 无响应，本次不参与分片"
-    fi
-done
-READY=$(echo "$READY" | xargs)
-NUM=$(echo "$READY" | wc -w)
+if [ "$CARDS" = "auto" ]; then
+    echo "== 当前卡占用 =="
+    show_cards
+    CARDS=$(pick_cards "$N" "$SKIP_IF_USED_MB")
+else
+    CARDS=$(echo "$CARDS" | tr ' ' '\n')
+fi
+CARDS=$(echo "$CARDS" | xargs)
+NUM=$(echo "$CARDS" | wc -w)
 if [ "$NUM" -eq 0 ]; then
-    echo "没有可用实例，先跑：bash scripts/start_comfy.sh"
+    echo "没有可用卡（已用都超过 ${SKIP_IF_USED_MB}MB）。稍后再试，或放宽 SKIP_IF_USED_MB。"
     exit 1
 fi
 
-echo "可用实例 $NUM 个，卡：$READY"
+echo "== 本次占用 $NUM 张：$CARDS =="
 echo "输出：$OUT_DIR"
 echo "参数：$*"
 echo
 
 idx=0
 PIDS=""
-for card in $READY; do
-    nohup python "$REPO_DIR/scripts/comfy_batch.py" \
-        --api-json "$API_JSON" \
-        --server "http://127.0.0.1:$((PORT_BASE + card))" \
+for card in $CARDS; do
+    ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
+        nohup python "$REPO_DIR/scripts/gen_images.py" \
+        --model "$MODEL" --device npu:0 \
         --num-shards "$NUM" --shard "$idx" \
         --out "$OUT_DIR" "$@" \
         > "$LOG_DIR/gen_$card.log" 2>&1 &
@@ -65,9 +61,7 @@ done
 
 echo
 echo "查看进度：tail -f $LOG_DIR/gen_*.log"
-echo "跑完后合并元数据：cd $OUT_DIR && cat metadata_shard*.jsonl > metadata.jsonl"
 
-# go.sh 用 WAIT=1 让前台会话一直挂到全部跑完，断线也不影响
 if [ "${WAIT:-0}" = "1" ]; then
     echo
     echo "等待所有分片结束（Ctrl-b d 可离开，任务继续跑）…"
@@ -75,6 +69,6 @@ if [ "${WAIT:-0}" = "1" ]; then
     echo "全部分片结束。"
     if ls "$OUT_DIR"/metadata_shard*.jsonl >/dev/null 2>&1; then
         ( cd "$OUT_DIR" && cat metadata_shard*.jsonl > metadata.jsonl )
-        python "$REPO_DIR/scripts/comfy_batch.py" --audit "$OUT_DIR"/metadata_shard*.jsonl
+        python "$REPO_DIR/scripts/gen_images.py" --audit "$OUT_DIR"/metadata_shard*.jsonl
     fi
 fi

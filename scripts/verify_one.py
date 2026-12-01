@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""单图验证：在昇腾上跑通 Qwen-Image-2.1-Turbo 的第一张图，并打印耗时与显存。
+
+    python scripts/verify_one.py
+    python scripts/verify_one.py --width 1024 --height 768      # 先用小图验证链路
+    python scripts/verify_one.py --model ~/gaoang/models/Qwen-Image-2.1-Turbo
+
+这一步只验证三件事：diffusers 能加载、torch_npu 算子能跑、4:3 尺寸能出图。
+跑通后再用 gen_images.py 批量。
+"""
+
+import argparse
+import time
+from pathlib import Path
+
+SAMPLE_PROMPT = (
+    "无人机航拍照片，约120米高度，45°斜俯视，等效24mm广角，路面纵向延伸至画面上方并消失在远端，"
+    "两轮车在画面中约占宽度 2%~3%，中国高速公路单向四车道加右侧应急车道，白色虚线与应急车道实线清晰；"
+    "一辆外卖电动车停在应急车道紧靠波形梁护栏处，骑手戴头盔、后座有方形保温箱；"
+    "相邻行车道上有一辆白色轿车正在驶过；晴天正午顶光，阴影短而硬，"
+    "真实航拍实拍质感，非CG渲染、非游戏画面，中国大陆道路靠右通行，车辆沿车道驶向远处"
+)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default=str(Path.home() / "gaoang/models/Qwen-Image-2.1-Turbo"))
+    ap.add_argument("--prompt", default=SAMPLE_PROMPT)
+    ap.add_argument("--width", type=int, default=2400)
+    ap.add_argument("--height", type=int, default=1792)
+    ap.add_argument("--seed", type=int, default=12345)
+    ap.add_argument("--steps", type=int, default=None)
+    ap.add_argument("--out", default=str(Path.home() / "gaoang/outputs/smoke"))
+    args = ap.parse_args()
+
+    import torch
+    import torch_npu  # noqa: F401
+
+    print(f"torch {torch.__version__} / torch_npu {torch_npu.__version__}")
+    print(f"npu 可用：{torch.npu.is_available()}，设备：{torch.npu.get_device_name(0)}")
+
+    from diffusers import QwenImage21Pipeline  # 版本不对会在这里报错
+
+    t0 = time.time()
+    pipe = QwenImage21Pipeline.from_pretrained(args.model, torch_dtype=torch.bfloat16).to("npu:0")
+    pipe.set_progress_bar_config(disable=True)
+    print(f"模型加载 {time.time() - t0:.1f}s，占用 HBM "
+          f"{torch.npu.memory_allocated() / 2**30:.1f} GB")
+
+    kwargs = {}
+    if args.steps:
+        kwargs["num_inference_steps"] = args.steps
+    import inspect
+    if "use_kv_cache" in inspect.signature(pipe.__call__).parameters:
+        kwargs["use_kv_cache"] = True
+
+    t1 = time.time()
+    image = pipe(prompt=args.prompt, width=args.width, height=args.height,
+                 generator=torch.Generator(device="cpu").manual_seed(args.seed), **kwargs).images[0]
+    out_dir = Path(args.out).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / f"verify_{args.width}x{args.height}.png"
+    image.save(dest)
+
+    print(f"出图 {time.time() - t1:.1f}s，尺寸 {image.size}，HBM 峰值 "
+          f"{torch.npu.max_memory_allocated() / 2**30:.1f} GB")
+    print(f"已保存 {dest}")
+    print("跑通后即可：bash scripts/go.sh --limit 5")
+
+
+if __name__ == "__main__":
+    main()
