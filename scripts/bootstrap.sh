@@ -22,6 +22,16 @@ ROOT="${ROOT:-${DATA_ROOT:-$HOME/gaoang}}"
 ENV_PREFIX="${ENV_PREFIX:-$ROOT/environments/qwen-npu}"
 MODEL_DIR="${MODEL_DIR:-$ROOT/models/Qwen-Image-2.1-Turbo}"
 MODEL_ID="${MODEL_ID:-Qwen/Qwen-Image-2.1-Turbo}"
+
+# 把 pip/conda 缓存与临时目录全部指向数据盘：
+# 根分区只剩几 G，pip 解压 torch（约 1 G）+ conda 包缓存足以把 / 撑满，影响全机所有人。
+CACHE_ROOT="${CACHE_ROOT:-$ROOT/.cache}"
+mkdir -p "$CACHE_ROOT"/{pip,conda_pkgs,tmp,modelscope,huggingface}
+export PIP_CACHE_DIR="$CACHE_ROOT/pip"
+export CONDA_PKGS_DIRS="$CACHE_ROOT/conda_pkgs"
+export TMPDIR="$CACHE_ROOT/tmp"
+export MODELSCOPE_CACHE="$CACHE_ROOT/modelscope"
+export HF_HOME="$CACHE_ROOT/huggingface"
 CHECK_ONLY=0
 [ "${1:-}" = "--check" ] && CHECK_ONLY=1
 
