@@ -11,18 +11,18 @@
 
 ## 1. 前提与分工
 
-- 服务器（203.83.237.175）**无外网**，连不上 GitHub，所以用 `git bundle` 把仓库打包成一个文件，当作离线的远程仓库
-- **本地是唯一作者，服务器只拉取不推送**，因此服务器上不需要任何 GitHub 凭据
-- **本地那几条 git 命令由 AI 执行**，用户只需说一句「同步」
-- **用户负责**：网页端上传文件 + 在服务器终端执行命令
-- 4A 安全文件夹**禁止上传 `.bundle` 后缀**（提示「系统禁止上传[bundle]文件！」），所以统一命名为 `sync.bundle.txt`。git 只认文件内容，不看扩展名，服务器上不用改回 `.bundle`
+- 服务器（203.83.237.175）**可以访问 GitHub**（2026-12-01 实测 `git ls-remote` 返回正常，`exit=0`），因此使用标准 `git clone` / `git pull`，不需要 bundle
+- **本地是唯一作者，服务器只拉取不推送**，服务器上不需要任何 GitHub 凭据（仓库是 Public，拉取免认证）
+- **本地 git 命令由 AI 执行**，用户只需说一句「同步」
+- **用户负责**：在服务器 Xshell 里执行 `git pull`
+- 连接方式：Xshell 经堡垒机（`220.154.4.213:10022`）登录，需账号、密码、短信验证码
 
 ## 2. 固定路径与目录分工
 
 | 用途 | 本地 Windows | 服务器 Linux |
 | --- | --- | --- |
 | 仓库 | `E:\job\qwen-image-turbo` | `/data_2/shixi/shixi_gaoang/projects/qwen-image-turbo` |
-| 同步包 | `E:\job\qwen-image-turbo\sync.bundle.txt` | `/data_2/shixi/shixi_gaoang/sync.bundle.txt` |
+| 远端 | `https://github.com/ZeekCC/qwen-image-turbo.git` | 同左 |
 
 服务器个人目录结构：
 
@@ -32,96 +32,46 @@ shixi_gaoang/
 ├── environments/                 ← conda 环境
 ├── datasets/                     ← 数据集
 ├── logs/                         ← 训练日志
-├── scripts/                      ← 运维脚本
-└── sync.bundle.txt               ← 同步包（临时）
+└── scripts/                      ← 运维脚本
 ```
 
-顶层目录名是 `shixi_gaoang`（`gao` + `ang`），不是 `gaogang`。仓库统一放在 `projects/` 下，方便以后扩展多个项目。
+顶层目录名是 `shixi_gaoang`（`gao` + `ang`），不是 `gaogang`。
 
 ## 3. 首次搭建（只做一次）
 
-### 3.1 本地打包（AI 执行）
-
-```powershell
-cd E:\job\qwen-image-turbo
-git bundle create sync.bundle.txt main
-```
-
-### 3.2 网页上传
-
-4A → 左侧「安全文件夹」→ 个人文件夹 → `qwen-project` →「上传」→ 选 `E:\job\qwen-image-turbo\sync.bundle.txt`
-
-### 3.3 服务器导入并初始化
-
-```bash
-cd /data_2/shixi/shixi_gaoang
-rm -f sync.bundle.txt
-rz -be
-```
-
-`rz` 后在下拉框选最下方的「安全文件夹」，再选 `qwen-project` 里的 `sync.bundle.txt`。核对：
-
-```bash
-ls -l sync.bundle.txt
-```
-
-然后克隆并配置：
-
 ```bash
 cd /data_2/shixi/shixi_gaoang/projects
-git clone /data_2/shixi/shixi_gaoang/sync.bundle.txt qwen-image-turbo
+git clone https://github.com/ZeekCC/qwen-image-turbo.git
 cd /data_2/shixi/shixi_gaoang/projects/qwen-image-turbo
-git remote rename origin bundle
 git config --local user.name "ZeekCC"
 git config --local user.email "282757279+ZeekCC@users.noreply.github.com"
-git log --oneline
+git log --oneline -3
 ```
 
-`git remote rename origin bundle` 不能省，否则 `origin` 会指向本地文件。`--local` 必须用，共用账号的 `~/.gitconfig` 是所有人的，用 `--global` 会污染别人。
+`--local` 必须用：共用账号的 `~/.gitconfig` 是所有人的共享配置，用 `--global` 会污染别人。
 
 成功标志：`git log --oneline` 能看到 AI 报给你的那个提交号。
 
 ## 4. 日常同步
 
-### 4.1 本地提交打包（AI 执行，你只需说「同步」）
+### 4.1 本地提交推送（AI 执行，你只需说「同步」）
 
 ```powershell
 cd E:\job\qwen-image-turbo
 git add -A
 git commit -m "改动说明"
 git push
-git bundle create sync.bundle.txt main
 ```
 
-AI 完成后会给你**新提交号**和**文件字节数**。
+AI 完成后会给你**新提交号**。
 
-### 4.2 上传新包
-
-先删掉安全文件夹里旧的 `sync.bundle.txt`，再上传 `E:\job\qwen-image-turbo\sync.bundle.txt`。
-
-### 4.3 服务器拉取
-
-固定命令，每次不变：
+### 4.2 服务器拉取（固定命令）
 
 ```bash
-cd /data_2/shixi/shixi_gaoang
-rm -f sync.bundle.txt
-rz -be
-cd /data_2/shixi/shixi_gaoang/projects/qwen-image-turbo
-git fetch bundle main
-git merge --ff-only FETCH_HEAD
-git log --oneline -3
+cd /data_2/shixi/shixi_gaoang/projects/qwen-image-turbo && git pull && git log --oneline -3
 ```
 
-单行版（任一步失败自动停止）：
-
-```bash
-cd /data_2/shixi/shixi_gaoang && rm -f sync.bundle.txt && rz -be && cd projects/qwen-image-turbo && git fetch bundle main && git merge --ff-only FETCH_HEAD && git log --oneline -3
-```
-
-`rm -f` 不能省，否则 `rz` 可能生成 `sync.bundle.txt.1`，读到旧包。`--ff-only` 保证只快进，不产生合并提交。提示 `Already up to date.` 属正常，表示没有新内容。
-
-提交号与 4.1 中 AI 给的一致即同步成功。
+提交号与 4.1 中 AI 给的一致即同步成功。提示 `Already up to date.` 属正常，表示本地没有新提交。
 
 ## 5. 排错
 
@@ -130,10 +80,30 @@ cd /data_2/shixi/shixi_gaoang && rm -f sync.bundle.txt && rz -be && cd projects/
 | `cd: No such file or directory` | 路径写错 | `pwd` 确认当前位置，`ls /data_2/shixi` 核对 |
 | `--local can only be used inside a git repository` | 还没进仓库目录 | 先 `cd .../projects/qwen-image-turbo` |
 | `fatal: not a git repository` | 不在仓库目录 | `cd` 到仓库根目录 |
-| `merge --ff-only` 报 not possible to fast-forward | 服务器上的跟踪文件被改过 | `git checkout -- .` 丢弃改动后重拉 |
-| 拉不到新内容 | 上传了旧包或包不完整 | `ls -l sync.bundle.txt` 比对字节数，重新上传 |
-| 上传被拒「禁止上传[bundle]文件」 | 扩展名是 `.bundle` | 确认文件名是 `sync.bundle.txt` |
+| `git pull` 报 `Your local changes would be overwritten` | 服务器上的跟踪文件被改过 | `git checkout -- .` 丢弃改动后重拉 |
+| `Could not resolve host` / `Connection timed out` | 服务器网络变化 | 先测 `git ls-remote https://github.com/ZeekCC/qwen-image-turbo.git`，不通则改用第 7 节 bundle 备用方案 |
+| `Authentication failed` | 误用了需要认证的私有地址 | 确认地址是 `https://github.com/ZeekCC/qwen-image-turbo.git`（Public，免认证） |
 
 ## 6. 哪些东西不进 Git
 
-模型权重、数据集、conda 环境、日志、输出目录都不入库，`.gitignore` 已覆盖。这类大文件用 `rz -be` / `sz -be` 单独传，否则包会从几 KB 膨胀到几十 GB。
+模型权重、数据集、conda 环境、日志、输出目录都不入库，`.gitignore` 已覆盖。这类大文件用 `rz -be` / `sz -be` 单独传。
+
+## 7. 备用方案：服务器连不上 GitHub 时
+
+若哪天出网被收紧，可在本地打包后用 4A 安全文件夹中转（注意：安全文件夹禁止 `.bundle` 后缀，故命名为 `.bundle.txt`）。
+
+本地：
+
+```powershell
+cd E:\job\qwen-image-turbo
+git bundle create sync.bundle.txt main
+```
+
+上传到 4A「安全文件夹」→ `qwen-project`，然后在服务器：
+
+```bash
+cd /data_2/shixi/shixi_gaoang && rm -f sync.bundle.txt && rz -be
+cd projects/qwen-image-turbo && git fetch /data_2/shixi/shixi_gaoang/sync.bundle.txt main && git merge --ff-only FETCH_HEAD
+```
+
+首次用 bundle 建仓库时：`git clone /data_2/shixi/shixi_gaoang/sync.bundle.txt qwen-image-turbo`。
