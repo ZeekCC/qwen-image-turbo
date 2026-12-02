@@ -117,6 +117,12 @@ def load_pipeline(model_dir, device, dtype_name, vae_tiling, offload):
         pipe = QwenImage21Pipeline.from_pretrained(model_dir, torch_dtype=dtype)
     pipe = pipe.to(device)
     pipe.set_progress_bar_config(disable=True)
+
+    # 昇腾 NPU 兼容：QwenImage21Rope 把频率存成 complex64 并在 forward 里索引，
+    # 昇腾 aclnnIndex 不支持 complex64（DT_COMPLEX64），这里把 RoPE 计算搬到 CPU（张量很小）。
+    from npu_patches import apply_npu_patches
+    apply_npu_patches(pipe)
+
     if vae_tiling:
         try:
             pipe.vae.enable_tiling()
