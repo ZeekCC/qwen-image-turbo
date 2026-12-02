@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from env_local import default_model, default_out, load_env_local  # noqa: E402
+from npu_patches import apply_npu_patches  # noqa: E402
 
 load_env_local()
 
@@ -58,6 +59,7 @@ def main():
     except TypeError:
         pipe = QwenImage21Pipeline.from_pretrained(args.model, torch_dtype=torch.bfloat16)
     pipe = pipe.to("npu:0")
+    apply_npu_patches(pipe)
     pipe.set_progress_bar_config(disable=True)
     print(f"模型加载 {time.time() - t0:.1f}s，占用 HBM "
           f"{torch.npu.memory_allocated() / 2**30:.1f} GB")

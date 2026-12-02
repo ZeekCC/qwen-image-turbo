@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from env_local import default_model, default_out, load_env_local  # noqa: E402
+from npu_patches import apply_npu_patches  # noqa: E402
 
 load_env_local()
 
@@ -154,6 +155,7 @@ def load_pipeline(model_dir, device, dtype_name, vae_tiling, offload):
     except TypeError:
         pipe = QwenImage21Pipeline.from_pretrained(model_dir, torch_dtype=dtype)
     pipe = pipe.to(device)
+    apply_npu_patches(pipe)
     pipe.set_progress_bar_config(disable=True)
     if vae_tiling:
         try:
