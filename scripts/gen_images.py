@@ -216,7 +216,8 @@ def main():
     ap.add_argument("--num-shards", type=int, default=1)
     ap.add_argument("--steps", type=int, default=None, help="默认用权重内置的 8 步调度，别乱改")
     ap.add_argument("--cfg", type=float, default=None, help="默认 1；调高才可能让负向提示词生效")
-    ap.add_argument("--vae-tiling", action="store_true", help="4.3MP 解码吃紧时开")
+    ap.add_argument("--vae-tiling", action="store_true", help="强制开启（3MP 以上默认已开）")
+    ap.add_argument("--no-vae-tiling", action="store_true", help="关闭，通常只在排错时用")
     ap.add_argument("--offload", action="store_true", help="显存吃紧时开，速度明显变慢")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--audit", nargs="+", metavar="META_JSONL")
@@ -271,6 +272,13 @@ def main():
         print(f"续跑：已完成 {len(done)} 张，跳过")
 
     pipe, torch = load_pipeline(args.model, args.device, args.dtype, args.vae_tiling, args.offload)
+    # 4.3MP 解码的激活值远超采样阶段，默认开 tiling，否则必 OOM
+    if not args.no_vae_tiling and args.width * args.height >= 3_000_000:
+        try:
+            pipe.vae.enable_tiling()
+            print("已开启 VAE tiling（4.3MP 解码必需）")
+        except Exception as exc:
+            print(f"VAE tiling 开启失败，忽略：{exc}")
 
     ok = fail = 0
     started_all = time.time()

@@ -38,6 +38,8 @@ def main():
     ap.add_argument("--height", type=int, default=1792)
     ap.add_argument("--seed", type=int, default=12345)
     ap.add_argument("--steps", type=int, default=None)
+    ap.add_argument("--no-vae-tiling", action="store_true",
+                    help="默认在 3MP 以上开启 VAE tiling；关掉会更容易 OOM")
     ap.add_argument("--out", default=str(Path(default_out()).parent / "smoke"))
     args = ap.parse_args()
 
@@ -60,7 +62,16 @@ def main():
         pipe = QwenImage21Pipeline.from_pretrained(args.model, torch_dtype=torch.bfloat16)
     pipe = pipe.to("npu:0")
     apply_npu_patches(pipe)
+    # 4.3MP 解码的激活值远超采样阶段，不开 tiling 基本必 OOM
+    if not args.no_vae_tiling and args.width * args.height >= 3_000_000:
+        try:
+            pipe.vae.enable_tiling()
+            print("已开启 VAE tiling（4.3MP 解码必需）")
+        except Exception as exc:
+            print(f"VAE tiling 开启失败：{exc}")
     pipe.set_progress_bar_config(disable=True)
+    if hasattr(torch, "npu"):
+        torch.npu.empty_cache()
     print(f"模型加载 {time.time() - t0:.1f}s，占用 HBM "
           f"{torch.npu.memory_allocated() / 2**30:.1f} GB")
 
