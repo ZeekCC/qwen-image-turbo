@@ -61,5 +61,6 @@ fi
 if [ -n "${TMUX:-}" ]; then
     tmux -L "$SOCKET" switch-client -t "$SESSION"
 else
+    echo "进入会话后：离开按 Ctrl-b 再按 d；不要用 Ctrl-C（会中断批量）"
     tmux -L "$SOCKET" attach -t "$SESSION"
 fi
