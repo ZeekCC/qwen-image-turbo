@@ -44,4 +44,4 @@ def default_model():
 
 
 def default_out():
-    return os.environ.get("OUT_DIR") or str(Path.home() / "gaoang" / "outputs" / "dataset_v1")
+    return os.environ.get("OUT_DIR") or str(Path.home() / "gaoang" / "outputs" / "dataset_v3")

@@ -2,40 +2,55 @@
 # -*- coding: utf-8 -*-
 """Qwen-Image-2.1-Turbo 批量出图（diffusers + torch_npu，不依赖 ComfyUI）
 
-提示词数据在 prompts/skeleton_data.py（骨架 × 槽位），本脚本负责展开计划 + 循环出图。
+提示词数据在 prompts/skeleton_data.py（机位 × 光照 × 骨架 × 属性 × 尺度），本脚本负责
+展开计划 → 2K 渲染 → 下采样导出交付尺寸 → 元数据 → 质检。
 
 看计划（不跑模型）：
-    python scripts/gen_images.py --dry-run                      # 每类 2000 张（默认）
-    python scripts/gen_images.py --dry-run --small              # 每类 20 张小批量预览
-    python scripts/gen_images.py --dry-run --count 1000         # 每类 1000 张
-    python scripts/gen_images.py --dry-run --task A             # 只看任务 A
+    python scripts/gen_images.py --dry-run
+    python scripts/gen_images.py --dry-run --small
+    python scripts/gen_images.py --dry-run --task A
 
-正式跑（一卡一个进程，由 run_batch.sh 分配卡）：
+正式跑（一卡一进程，由 run_batch.sh 分配卡）：
     ASCEND_RT_VISIBLE_DEVICES=4 python scripts/gen_images.py --num-shards 2 --shard 0
 
-设计约束：
-- 只下 diffusers 目录格式的权重（Qwen/Qwen-Image-2.1-Turbo），不是 ComfyUI 单文件；
-- bf16，不走 int8/fp16；
-- 8 步调度烘焙在权重里，默认不传步数；
-- CFG=1（Turbo 原路径），负向提示词无效，排除项只能写进正向描述；
-- 分辨率 1920×1088（16 的倍数 / 32 的倍数，1080p 无人机视频帧形态）。
+【为什么不在 1K 直接出图】
+Turbo 的 8 步 sigma 表是烘焙在权重里的，蒸馏目标分布是官方 2K（约 4.2 MP）档。
+直接在 1024/1088 这类 1K 档出图属于分布外推理：token 数从 1.6 万掉到 4 千，
+8 步走不完信息量，残差噪声和 latent patch 的网格纹理留在图上，经 16 倍 VAE 解码后
+放大成"糊 + 噪点 + 条带"。本脚本的做法是：**始终在 2K 预设上采样**（2752×1536 等），
+再用 Lanczos 下采样到交付尺寸（默认 1920×1080）。四个像素合一个，噪声被平均掉，
+2K 的高频细节保留下来，1K 交付尺寸反而比原生 1K 更锐。
+
+另外三个会造成条带的坑，代码里已经堵住：
+1. VAE tiling 接缝 → 默认关闭，显存不够才开，且可指定更大的 tile；
+2. fp16 VAE 溢出 → 全程 bf16；
+3. 手动传 steps / CFG → 破坏烘焙 sigma 表，默认不传。
 """
 
 import argparse
 import csv
 import hashlib
 import json
-import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # 让 skeleton_data 可导入
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # 让 prompts 可导入
 from env_local import default_model, default_out, load_env_local  # noqa: E402
 from prompts import skeleton_data as SK  # noqa: E402
 
 load_env_local()
+
+# 官方 2K 预设（2704 边 ~2752 边，总面积 4.2~4.3 MP），全部是 32 的倍数
+OFFICIAL_SIZES = {
+    "16:9": (2752, 1536),
+    "4:3": (2400, 1792),
+    "3:2": (2528, 1696),
+    "1:1": (2048, 2048),
+}
+DEFAULT_RENDER = "16:9"
+DEFAULT_EXPORT = "1920x1080"
 
 
 # ---------------------------------------------------------------- 计划展开
@@ -46,63 +61,107 @@ def _seed_of(*parts):
 
 
 def evenly_pick(seq, n):
-    """从组合列表里均匀取 n 个（按索引等间距），保证每个骨架/属性/机位/光照都被覆盖。"""
+    """从组合列表里均匀取 n 个（索引等间距）。
+
+    组合列表的顺序是 骨架 → 属性 → 机位 → 光照，等间距抽样等价于在四个维度上
+    均匀铺开，保证每个骨架 / 属性 / 机位 / 光照都被覆盖到。
+    """
     if n >= len(seq):
         return list(seq)
+    if n == 1:
+        return [seq[0]]
     idxs = [int(round(i * (len(seq) - 1) / (n - 1))) for i in range(n)]
     return [seq[i] for i in idxs]
 
 
-def build_plan(task=None, per_class=2000):
-    """每个任务：骨架 × 属性 × 机位 × 光照 笛卡尔展开，再按三组目标张数均匀抽样。
+def build_prompt(cam, body, scale, light):
+    """固定顺序拼提示词：机位 → 骨架 → 尺度 → 光照 → 成像质量 → 风格。"""
+    return "，".join([cam, body, scale, light, SK.IMAGING, SK.STYLE])
 
-    关键约束：机位视图对三组共用且不含任何目标词；目标尺度只在 pos 组追加，
-    否则负样本会被强行画出目标（上一版正负样本混淆的根因）。
+
+def build_plan(task=None, per_class=SK.PER_CLASS_DEFAULT, seed_salt=0):
+    """三类各自展开 骨架 × 属性 × 机位 × 光照，再等间距抽样到 per_class 张。
+
+    不再区分正 / 难负 / 普通负 —— 三类都是"目标存在"图，类别即标签。
     """
-    targets = SK.group_counts(per_class)
     plan = []
     for tname in SK.TASKS:
         if task and tname != task:
             continue
-        for group in SK.GROUP_ORDER:
-            target = targets[group]
-            skeletons = SK.SKELETONS[tname][group]
-            attrs = SK.ATTRIBUTES[tname].get(group, []) or [None]
-            scales = SK.SCALES[tname] if group == "pos" else [None] * len(SK.CAMERA_VIEWS)
-            combos = []
-            for si, skel in enumerate(skeletons):
-                for ai, attr in enumerate(attrs):
-                    body = skel.replace("{tgt}", attr) if attr else skel
-                    for ci, cam in enumerate(SK.CAMERA_VIEWS, 1):
-                        scale = scales[ci - 1]
-                        for li, light in enumerate(SK.LIGHTS, 1):
-                            parts = [cam, body] + ([scale] if scale else []) + [light, SK.STYLE]
-                            combos.append({
-                                "task": tname, "group": group,
-                                "skeleton": si, "attr": ai if attr else -1,
-                                "camera": ci, "light": li,
-                                "scale": scale or "",
-                                "light_text": light,
-                                "prompt": "，".join(parts),
-                            })
-            if target > len(combos):
-                sys.exit(f"{tname}/{group} 组合数 {len(combos)} 小于目标 {target}，请增加骨架或属性")
-            picked = evenly_pick(combos, target)
-            seq = 0
-            for c in picked:
-                seq += 1
-                c["id"] = f"{tname}_{group}_{seq:04d}"
-                c["label"] = SK.GROUP_LABEL[group]
-                c["is_violation"] = group == "pos"
-                c["pool"] = "night" if c["light"] > len(SK.LIGHTS_DAY) else "day"
-                c["seed"] = _seed_of(tname, group, c["skeleton"], c["attr"], c["camera"], c["light"])
-                plan.append(c)
+        skeletons = SK.SKELETONS[tname]
+        attrs = SK.ATTRIBUTES[tname]
+        scales = SK.SCALES[tname]
+        total = SK.combo_count(tname)
+        if per_class > total:
+            sys.exit(f"{tname} 组合数 {total} 小于每类目标 {per_class}：需要增加骨架 / 属性 / 机位 / 光照")
+
+        combos = []
+        for si, skel in enumerate(skeletons):
+            for ai, attr in enumerate(attrs):
+                body = skel.replace("{tgt}", attr)
+                for ci, cam in enumerate(SK.CAMERAS):
+                    for li, light in enumerate(SK.LIGHTS):
+                        combos.append({
+                            "task": tname,
+                            "scene_id": f"{tname}-{si + 1:02d}",
+                            "skeleton": si,
+                            "attr": ai,
+                            "camera": ci,
+                            "cam_tag": SK.CAMERA_TAGS[ci],
+                            "light": li,
+                            "night": li >= SK.NIGHT_FROM,
+                            "pool": "night" if li >= SK.NIGHT_FROM else "day",
+                            "scale": scales[ci],
+                            "light_text": light,
+                            "prompt": build_prompt(cam, body, scales[ci], light),
+                        })
+
+        picked = evenly_pick(combos, per_class)
+        for i, item in enumerate(picked, 1):
+            item["id"] = f"{tname}_{i:04d}"
+            item["task_name"] = SK.TASK_NAMES[tname]
+            item["target"] = SK.TASK_TARGET[tname]
+            item["seed"] = _seed_of(tname, item["skeleton"], item["attr"],
+                                    item["camera"], item["light"], seed_salt)
+            plan.append(item)
     return plan
+
+
+def report_plan(plan):
+    """打印每个任务的组合数、实际张数与每个维度的覆盖情况（抽样是否均衡）。"""
+    for tname in SK.TASKS:
+        items = [p for p in plan if p["task"] == tname]
+        if not items:
+            continue
+        print(f"\n== {tname}｜{SK.TASK_NAMES[tname]} ==")
+        print(f"   组合总数 {SK.combo_count(tname)}，本次 {len(items)} 张，"
+              f"唯一提示词 {len({p['prompt'] for p in items})} 条")
+        for key, label, size in (("skeleton", "骨架", len(SK.SKELETONS[tname])),
+                                 ("attr", "属性", len(SK.ATTRIBUTES[tname])),
+                                 ("camera", "机位", len(SK.CAMERAS)),
+                                 ("light", "光照", len(SK.LIGHTS))):
+            counts = {}
+            for p in items:
+                counts[p[key]] = counts.get(p[key], 0) + 1
+            print(f"   {label} {len(counts)}/{size} 个取值被用到，每个 {min(counts.values())}~{max(counts.values())} 张")
+        night = sum(1 for p in items if p["night"])
+        print(f"   夜间 {night} 张（{night / len(items):.1%}）")
 
 
 # ---------------------------------------------------------------- 模型
 
-def load_pipeline(model_dir, device, dtype_name, vae_tiling, offload):
+def parse_size(text):
+    w, h = text.lower().split("x")
+    return int(w), int(h)
+
+
+def parse_render(text):
+    if text in OFFICIAL_SIZES:
+        return OFFICIAL_SIZES[text]
+    return parse_size(text)
+
+
+def load_pipeline(model_dir, device, dtype_name, vae_tiling, tile_size, offload):
     import torch
     try:  # 让 torch 认识 npu 设备
         import torch_npu  # noqa: F401
@@ -130,10 +189,23 @@ def load_pipeline(model_dir, device, dtype_name, vae_tiling, offload):
     from npu_patches import apply_npu_patches
     apply_npu_patches(pipe)
 
-    if vae_tiling:
+    # VAE 解码一律 bf16（fp16 在高动态范围处会溢出，表现为条带与坏块）
+    vae = getattr(pipe, "vae", None)
+    if vae is not None:
         try:
-            pipe.vae.enable_tiling()
-            print("已开启 VAE tiling")
+            vae.to(dtype)
+        except Exception as exc:
+            print(f"VAE 转 bf16 失败，忽略：{exc}")
+
+    if vae_tiling:
+        # tiling 会在块边界留接缝（细看是网格状条纹）。默认不开；
+        # 开了就把 tile 放大，接缝更少。
+        try:
+            if tile_size:
+                vae.enable_tiling(tile_sample_min_size=tile_size)
+            else:
+                vae.enable_tiling()
+            print(f"已开启 VAE tiling（tile={tile_size or '默认'}），注意检查接缝")
         except Exception as exc:
             print(f"VAE tiling 开启失败，忽略：{exc}")
     if offload:
@@ -159,53 +231,185 @@ def call_kwargs(pipe, args):
     return extra
 
 
-def generate(pipe, torch, item, args):
+def generate(pipe, torch, item, args, render_size):
     generator = torch.Generator(device="cpu").manual_seed(item["seed"])
     out = pipe(
         prompt=item["prompt"],
-        width=args.width,
-        height=args.height,
+        width=render_size[0],
+        height=render_size[1],
         generator=generator,
         **call_kwargs(pipe, args),
     )
     return out.images[0]
 
 
+# ---------------------------------------------------------------- 导出（2K → 交付尺寸）
+
+def export_image(image, size):
+    """2K 原图 → 交付尺寸：按目标比例中心微裁 → Lanczos 下采样 → 轻量锐化。
+
+    下采样把噪声平均掉，锐化把缩图损失的边缘找回来。target 比例与原图差在 1% 以内，
+    裁掉的是边缘几个到二十几个像素，不会切到目标。
+    """
+    from PIL import Image, ImageFilter
+
+    if image.mode != "RGB":
+        image = image.convert("RGB")  # VAE 是 RGBA，去掉 alpha 免得 PNG 带透明底
+
+    if size is None:
+        return image
+
+    tw, th = size
+    w, h = image.size
+    if tw > w or th > h:
+        print(f"  警告：导出尺寸 {tw}x{th} 大于渲染尺寸 {w}x{h}，会放大变糊，已跳过缩放")
+        return image
+
+    target_ratio = tw / th
+    cur_ratio = w / h
+    if abs(cur_ratio - target_ratio) > 1e-4:
+        if cur_ratio > target_ratio:
+            nw = int(round(h * target_ratio))
+            left = (w - nw) // 2
+            image = image.crop((left, 0, left + nw, h))
+        else:
+            nh = int(round(w / target_ratio))
+            top = (h - nh) // 2
+            image = image.crop((0, top, w, top + nh))
+
+    image = image.resize((tw, th), Image.LANCZOS)
+    return image.filter(ImageFilter.UnsharpMask(radius=1.0, percent=60, threshold=3))
+
+
+# ---------------------------------------------------------------- 质检
+
+def qc_metrics(path):
+    """单图质量指标（相对值，用来横向比较批次，不能当绝对阈值）：
+
+    sharp  ：拉普拉斯方差，越大越锐；同一场景下明显偏低说明糊。
+    noise  ：高频能量占比，越大噪点越多。
+    band_h / band_v：行均值 / 列均值频谱在 6~60 像素周期频段的局部突出度，
+                     就是肉眼看到的横条 / 竖条：干净图 1~4，明显条纹 >50。
+    """
+    import numpy as np
+    from PIL import Image
+
+    gray = np.asarray(Image.open(path).convert("L"), dtype=np.float32)
+    inner = gray[1:-1, 1:-1]
+    lap = np.abs(4 * inner - gray[:-2, 1:-1] - gray[2:, 1:-1] - gray[1:-1, :-2] - gray[1:-1, 2:])
+    sharp = float(lap.var())
+    noise = float(lap.mean() / (gray.mean() + 1e-6))
+
+    def band(profile):
+        """行 / 列均值去均值后做 FFT，在 6~60 像素周期的频段里找最突出的峰。
+
+        峰高取"该频点幅度 / 左右各 4 个频点的中位数"，也就是局部突出度：
+        低频的整体明暗渐变是平滑下降的尾巴，不会形成尖峰；周期性细纹才会。
+        实测：干净图 1~4，有明显条纹 >50。
+        """
+        p = profile - profile.mean()
+        spec = np.abs(np.fft.rfft(p))
+        kmin = max(3, int(round(p.size / 60)))
+        kmax = min(spec.size - 1, int(round(p.size / 6)))
+        best = 0.0
+        for k in range(kmin, kmax + 1):
+            lo, hi = max(0, k - 4), min(spec.size, k + 5)
+            neigh = np.concatenate([spec[lo:k], spec[k + 1:hi]])
+            if neigh.size < 3:
+                continue
+            best = max(best, float(spec[k] / (np.median(neigh) + 1e-6)))
+        return best
+
+    return {
+        "sharp": sharp,
+        "noise": noise,
+        "band_h": band(gray.mean(axis=1)),
+        "band_v": band(gray.mean(axis=0)),
+    }
+
+
+def run_qc(meta_paths, root, sample):
+    records = []
+    for meta_path in meta_paths:
+        records += [json.loads(line) for line in meta_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    records = [r for r in records if (root / r["image"]).exists()]
+    if not records:
+        print("没有可质检的图片")
+        return
+    if sample and len(records) > sample:
+        step = len(records) / sample
+        records = [records[int(i * step)] for i in range(sample)]
+
+    rows = []
+    for rec in records:
+        try:
+            rows.append((rec["id"], qc_metrics(root / rec["image"])))
+        except Exception as exc:
+            print(f'  [{rec["id"]}] 质检失败：{exc}')
+
+    print(f"质检抽样 {len(rows)} 张")
+    for key, name, hint in (("sharp", "锐度(拉普拉斯方差)", "偏低=糊"),
+                            ("noise", "高频噪声占比", "偏高=噪点"),
+                            ("band_h", "横向条带能量", "偏高=横条"),
+                            ("band_v", "纵向条带能量", "偏高=竖条")):
+        vals = sorted(r[1][key] for r in rows)
+        med = vals[len(vals) // 2]
+        print(f"  {name}: 中位 {med:.4f}，最小 {vals[0]:.4f}，最大 {vals[-1]:.4f}（{hint}）")
+
+    print("  最可疑的 5 张（条带能量最高）：")
+    for item_id, m in sorted(rows, key=lambda r: -(r[1]["band_h"] + r[1]["band_v"]))[:5]:
+        print(f"    {item_id}  横条 {m['band_h']:.3f} 竖条 {m['band_v']:.3f} 锐度 {m['sharp']:.0f}")
+
+
 # ---------------------------------------------------------------- 主流程
 
 def main():
-    here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description="Qwen-Image-2.1-Turbo 批量出图（diffusers）")
     ap.add_argument("--model", default=default_model())
     ap.add_argument("--out", default=default_out())
     ap.add_argument("--device", default="npu:0")
-    ap.add_argument("--dtype", choices=["bf16", "fp16"], default="bf16")
-    ap.add_argument("--width", type=int, default=1920)
-    ap.add_argument("--height", type=int, default=1088)
-    ap.add_argument("--task", choices=["A", "B", "C"])
-    ap.add_argument("--count", type=int, default=2000, help="每类总量：1000 或 2000")
-    ap.add_argument("--small", action="store_true", help="小批量预览：每类 正10/难负5/负5")
-    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--dtype", choices=["bf16", "fp16"], default="bf16",
+                    help="保持 bf16；fp16 的 VAE 会溢出出条带")
+    ap.add_argument("--size", default=DEFAULT_RENDER,
+                    help=f"渲染尺寸：预设 {list(OFFICIAL_SIZES)} 或 WxH，默认 {DEFAULT_RENDER}（2752x1536）")
+    ap.add_argument("--export", default=DEFAULT_EXPORT,
+                    help=f"交付尺寸（Lanczos 下采样）：WxH，默认 {DEFAULT_EXPORT}；填 none 则原样交付 2K")
+    ap.add_argument("--keep-source", action="store_true", help="额外保留 2K 原图到 <task>/_source/")
+    ap.add_argument("--task", choices=SK.TASKS)
+    ap.add_argument("--count", type=int, default=SK.PER_CLASS_DEFAULT, help="每类张数，默认 1500")
+    ap.add_argument("--small", action="store_true", help="小批量预览：每类 20 张")
+    ap.add_argument("--limit", type=int, default=0, help="只跑计划里的前 N 张（分片前）")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--num-shards", type=int, default=1)
+    ap.add_argument("--seed-salt", type=int, default=0,
+                    help="换批次种子；质检淘汰后补图时改这个值，避免重跑出同一张")
     ap.add_argument("--steps", type=int, default=None, help="默认用权重内置的 8 步调度，别乱改")
     ap.add_argument("--cfg", type=float, default=None, help="默认 1；调高才可能让负向提示词生效")
-    ap.add_argument("--vae-tiling", action="store_true", help="解码吃紧时开")
+    ap.add_argument("--vae-tiling", action="store_true", help="显存不够时才开，接缝会变成网格条纹")
+    ap.add_argument("--tile-size", type=int, default=None, help="VAE tiling 的 tile 边长，开 tiling 时建议 1024")
     ap.add_argument("--offload", action="store_true", help="显存吃紧时开，速度明显变慢")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--audit", nargs="+", metavar="META_JSONL")
+    ap.add_argument("--qc", nargs="+", metavar="META_JSONL")
+    ap.add_argument("--qc-sample", type=int, default=200)
     args = ap.parse_args()
 
     if args.audit:
         audit([Path(p) for p in args.audit])
         return
+    if args.qc:
+        paths = [Path(p) for p in args.qc]
+        run_qc(paths, paths[0].parent, args.qc_sample)
+        return
 
-    for name, value in (("width", args.width), ("height", args.height)):
+    render_size = parse_render(args.size)
+    export_size = None if str(args.export).lower() in ("none", "") else parse_size(args.export)
+    for name, value in (("渲染宽", render_size[0]), ("渲染高", render_size[1])):
         if value % 32 != 0:
-            sys.exit(f"{name}={value} 不是 32 的倍数；Qwen 的 VAE 是 16 倍压缩，宽高须为 32 的倍数")
+            sys.exit(f"{name}={value} 不是 32 的倍数；VAE 16 倍下采样 + 2×2 patch，宽高须为 32 的倍数")
 
-    per_class = "small" if args.small else args.count
-    plan = build_plan(args.task, per_class)
+    per_class = 20 if args.small else args.count
+    plan = build_plan(args.task, per_class, args.seed_salt)
     if args.limit:
         plan = plan[:args.limit]
     if args.num_shards > 1:
@@ -217,19 +421,22 @@ def main():
     if args.dry_run:
         suffix = "_" + args.task if args.task else ""
         plan_csv = out_root / f"plan{suffix}.csv"
+        fields = ["id", "task", "task_name", "scene_id", "skeleton", "attr", "camera", "cam_tag",
+                  "light", "pool", "night", "scale", "seed", "prompt"]
         with open(plan_csv, "w", encoding="utf-8-sig", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["id", "task", "group", "label", "is_violation",
-                                                   "pool", "skeleton", "attr", "camera", "light",
-                                                   "scale", "seed", "prompt"])
+            writer = csv.DictWriter(f, fieldnames=fields)
             writer.writeheader()
             for item in plan:
-                writer.writerow({k: item[k] for k in writer.fieldnames})
+                writer.writerow({k: item[k] for k in fields})
         counts = {}
         for item in plan:
-            counts[item["group"]] = counts.get(item["group"], 0) + 1
-        print(f"计划 {len(plan)} 张，分组：{counts}")
-        print(f"已写出 {plan_csv}")
-        print(f"示例（{plan[0]['id']}）：\n{plan[0]['prompt']}")
+            counts[item["task"]] = counts.get(item["task"], 0) + 1
+        print(f"计划 {len(plan)} 张：{counts}")
+        print(f"渲染 {render_size[0]}x{render_size[1]} → 交付 "
+              f"{f'{export_size[0]}x{export_size[1]}' if export_size else '原尺寸'}")
+        report_plan(plan)
+        print(f"\n已写出 {plan_csv}")
+        print(f"\n示例（{plan[0]['id']}，{plan[0]['scene_id']}）：\n{plan[0]['prompt']}")
         return
 
     if not Path(args.model).expanduser().is_dir():
@@ -247,24 +454,29 @@ def main():
                     pass
         print(f"续跑：已完成 {len(done)} 张，跳过")
 
-    pipe, torch = load_pipeline(args.model, args.device, args.dtype, args.vae_tiling, args.offload)
+    pipe, torch = load_pipeline(args.model, args.device, args.dtype,
+                                args.vae_tiling, args.tile_size, args.offload)
 
     ok = fail = 0
     started_all = time.time()
     for idx, item in enumerate(plan, 1):
         if item["id"] in done:
             continue
-        dest_dir = out_root / item["task"] / item["group"]
+        dest_dir = out_root / item["task"]
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / f'{item["id"]}_s{item["seed"]}.png'
+        dest = dest_dir / f'{item["id"]}.png'
         if dest.exists():
             ok += 1
             continue
 
         t0 = time.time()
         try:
-            image = generate(pipe, torch, item, args)
-            image.save(dest)
+            image = generate(pipe, torch, item, args, render_size)
+            if args.keep_source:
+                src_dir = dest_dir / "_source"
+                src_dir.mkdir(parents=True, exist_ok=True)
+                image.convert("RGB").save(src_dir / f'{item["id"]}.png')
+            export_image(image, export_size).save(dest)
         except Exception as exc:
             fail += 1
             msg = f"{type(exc).__name__}: {exc}"
@@ -275,13 +487,16 @@ def main():
 
         elapsed = round(time.time() - t0, 1)
         record = {
-            "id": item["id"], "task": item["task"], "group": item["group"],
-            "label": item["label"], "is_violation": item["is_violation"],
-            "pool": item["pool"], "skeleton": item["skeleton"], "attr": item["attr"],
-            "camera": item["camera"], "light": item["light"], "scale": item["scale"],
-            "light_text": item["light_text"],
-            "seed": item["seed"], "prompt": item["prompt"],
-            "width": args.width, "height": args.height,
+            "id": item["id"], "task": item["task"], "task_name": item["task_name"],
+            "label": item["task_name"], "target": item["target"],
+            "scene_id": item["scene_id"], "skeleton": item["skeleton"], "attr": item["attr"],
+            "camera": item["camera"], "cam_tag": item["cam_tag"], "light": item["light"],
+            "pool": item["pool"], "night": item["night"],
+            "scale": item["scale"], "light_text": item["light_text"],
+            "seed": item["seed"], "seed_salt": args.seed_salt, "prompt": item["prompt"],
+            "render_width": render_size[0], "render_height": render_size[1],
+            "width": export_size[0] if export_size else render_size[0],
+            "height": export_size[1] if export_size else render_size[1],
             "steps": args.steps, "cfg": args.cfg if args.cfg is not None else 1,
             "model": "Qwen-Image-2.1-Turbo", "dtype": args.dtype, "device": args.device,
             "image": str(dest.relative_to(out_root)).replace("\\", "/"),
@@ -292,26 +507,28 @@ def main():
         ok += 1
         avg = (time.time() - started_all) / max(ok, 1)
         eta = avg * (len(plan) - idx)
-        print(f'[{idx}/{len(plan)}] {item["id"]} {elapsed}s 平均{avg:.1f}s 预计剩余{eta/60:.0f}min -> {dest.name}',
+        print(f'[{idx}/{len(plan)}] {item["id"]} {elapsed}s 平均{avg:.1f}s 预计剩余{eta / 60:.0f}min -> {dest.name}',
               flush=True)
 
     print(f"本轮结束：成功 {ok} 张，失败 {fail} 张。元数据 {meta_path}")
 
 
 def audit(meta_paths):
-    """按分组统计产出，检查文件是否存在、尺寸是否一致。"""
+    """按任务统计产出，检查文件是否存在、尺寸是否一致。"""
     records = []
     for meta_path in meta_paths:
         records += [json.loads(line) for line in meta_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     root = meta_paths[0].parent
     counts, missing, broken, sizes = {}, [], [], {}
+    ids = {}
     try:
         from PIL import Image
     except ImportError:
         Image = None
     for rec in records:
-        key = f'{rec["task"]}/{rec["group"]}'
-        counts[key] = counts.get(key, 0) + 1
+        counts[rec["task"]] = counts.get(rec["task"], 0) + 1
+        ids.setdefault(rec["id"], 0)
+        ids[rec["id"]] += 1
         path = root / rec["image"]
         if not path.exists():
             missing.append(rec["image"])
@@ -323,8 +540,10 @@ def audit(meta_paths):
             except Exception:
                 broken.append(rec["image"])
     for key in sorted(counts):
-        print(f"{key}: {counts[key]}")
-    print(f"总记录 {len(records)} 张，缺文件 {len(missing)}，损坏 {len(broken)}")
+        name = SK.TASK_NAMES.get(key, key)
+        print(f"{key}｜{name}: {counts[key]}")
+    dup = {k: v for k, v in ids.items() if v > 1}
+    print(f"总记录 {len(records)} 张，缺文件 {len(missing)}，损坏 {len(broken)}，重复 id {len(dup)}")
     if missing:
         print("缺失示例：" + ", ".join(missing[:5]))
     if broken:

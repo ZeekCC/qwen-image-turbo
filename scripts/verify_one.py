@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""单图验证：在昇腾上跑通 Qwen-Image-2.1-Turbo 的第一张图，并打印耗时与显存。
+"""单图验证：在昇腾上跑通 Qwen-Image-2.1-Turbo 的第一张图，并打印耗时、显存与质量指标。
 
     python scripts/verify_one.py
-    python scripts/verify_one.py --width 1024 --height 768      # 先用小图验证链路
-    python scripts/verify_one.py --model ~/gaoang/models/Qwen-Image-2.1-Turbo
+    python scripts/verify_one.py --task B                 # 换一类场景
+    python scripts/verify_one.py --width 1024 --height 576  # 链路排查时先用小图
 
-这一步只验证三件事：diffusers 能加载、torch_npu 算子能跑、1920×1088 尺寸能出图。
-跑通后再用 gen_images.py 批量。
+它验证四件事：diffusers 能加载、torch_npu 算子能跑、2K 渲染 + 下采样导出链路通、图不是糊的。
+提示词直接来自 prompts/skeleton_data.py（和生产计划同一套），不会出现"验证用的图"和
+"正式出的图"两套提示词的情况。
+
+质量指标说明见 gen_images.qc_metrics：锐度偏低=糊，噪声占比偏高=噪点，条带能量偏高=条纹。
 """
 
 import argparse
@@ -16,37 +19,46 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from env_local import default_model, default_out, load_env_local  # noqa: E402
-from npu_patches import apply_npu_patches  # noqa: E402
+from gen_images import (build_plan, export_image, parse_render,  # noqa: E402
+                        parse_size, qc_metrics)
+from prompts import skeleton_data as SK  # noqa: E402
 
 load_env_local()
-
-SAMPLE_PROMPT = (
-    "无人机航拍照片，约180米高度，正上方垂直俯拍，车道线近乎平行、不向远处汇聚，"
-    "沥青路面颗粒与白色标线清晰，中国高速公路单向四车道加右侧应急车道，白色虚线与应急车道白色实线清晰；"
-    "一辆外卖电动自行车（骑手戴头盔、后座固定一个方形保温箱）停在最外侧白色实线之外的应急车道上、"
-    "紧贴波形梁护栏，车身完全位于白色实线与护栏之间，未越过白色实线进入行车道；行车道内只有正常行驶的轿车，"
-    "该两轮车目标虽小但轮廓清晰可辨，约占画面宽度 1.2%~1.8%，晴天正午顶光，阴影短而硬，"
-    "真实航拍实拍质感，非CG渲染、非游戏画面，中国大陆道路靠右通行，车辆沿车道驶向远处"
-)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=default_model())
-    ap.add_argument("--prompt", default=SAMPLE_PROMPT)
-    ap.add_argument("--width", type=int, default=1920)
-    ap.add_argument("--height", type=int, default=1088)
-    ap.add_argument("--seed", type=int, default=12345)
+    ap.add_argument("--task", choices=SK.TASKS, default="A")
+    ap.add_argument("--prompt", default=None, help="默认取该任务计划里的第 1 条提示词")
+    ap.add_argument("--width", type=int, default=None, help="默认按 --size 预设，16:9=2752x1536")
+    ap.add_argument("--height", type=int, default=None)
+    ap.add_argument("--size", default="16:9", help="渲染尺寸预设 16:9 / 4:3 / 3:2 / 1:1 或 WxH")
+    ap.add_argument("--export", default="1920x1080", help="交付尺寸，none 表示不缩放")
+    ap.add_argument("--seed", type=int, default=None, help="默认取计划里的种子，保证可复现")
     ap.add_argument("--steps", type=int, default=None)
-    ap.add_argument("--no-vae-tiling", action="store_true",
-                    help="默认在 3MP 以上开启 VAE tiling；关掉会更容易 OOM")
+    ap.add_argument("--vae-tiling", action="store_true")
     ap.add_argument("--out", default=str(Path(default_out()).parent / "smoke"))
     args = ap.parse_args()
 
     if not Path(args.model).expanduser().is_dir():
         sys.exit(f"模型目录不存在：{args.model}\n"
                  "先跑：bash scripts/bootstrap.sh（会下载 diffusers 目录格式的权重）")
+
+    render_w, render_h = parse_render(args.size)
+    if args.width:
+        render_w = args.width
+    if args.height:
+        render_h = args.height
+    if render_w % 32 or render_h % 32:
+        sys.exit(f"{render_w}x{render_h} 不是 32 的倍数，VAE 会对不齐")
+
+    item = build_plan(args.task, per_class=1)[0]
+    prompt = args.prompt or item["prompt"]
+    seed = args.seed if args.seed is not None else item["seed"]
+    export_size = None if args.export.lower() == "none" else parse_size(args.export)
 
     import torch
     import torch_npu  # noqa: F401
@@ -62,39 +74,58 @@ def main():
     except TypeError:
         pipe = QwenImage21Pipeline.from_pretrained(args.model, torch_dtype=torch.bfloat16)
     pipe = pipe.to("npu:0")
-    apply_npu_patches(pipe)
-    # 4.3MP 解码的激活值远超采样阶段，不开 tiling 基本必 OOM
-    if not args.no_vae_tiling and args.width * args.height >= 3_000_000:
-        try:
-            pipe.vae.enable_tiling()
-            print("已开启 VAE tiling（4.3MP 解码必需）")
-        except Exception as exc:
-            print(f"VAE tiling 开启失败：{exc}")
     pipe.set_progress_bar_config(disable=True)
-    if hasattr(torch, "npu"):
-        torch.npu.empty_cache()
+
+    from npu_patches import apply_npu_patches
+    apply_npu_patches(pipe)
+
+    if getattr(pipe, "vae", None) is not None:
+        pipe.vae.to(torch.bfloat16)  # fp16 VAE 会溢出，出条带
+        if args.vae_tiling:
+            try:
+                pipe.vae.enable_tiling(tile_sample_min_size=1024)
+                print("已开启 VAE tiling（tile=1024）")
+            except Exception as exc:
+                print(f"VAE tiling 开启失败，忽略：{exc}")
     print(f"模型加载 {time.time() - t0:.1f}s，占用 HBM "
           f"{torch.npu.memory_allocated() / 2**30:.1f} GB")
 
     kwargs = {}
-    if args.steps:
-        kwargs["num_inference_steps"] = args.steps
     import inspect
-    if "use_kv_cache" in inspect.signature(pipe.__call__).parameters:
+    params = inspect.signature(pipe.__call__).parameters
+    if "use_kv_cache" in params:
         kwargs["use_kv_cache"] = True
+    if args.steps and "num_inference_steps" in params:
+        kwargs["num_inference_steps"] = args.steps
 
     t1 = time.time()
-    image = pipe(prompt=args.prompt, width=args.width, height=args.height,
-                 generator=torch.Generator(device="cpu").manual_seed(args.seed), **kwargs).images[0]
+    image = pipe(prompt=prompt, width=render_w, height=render_h,
+                 generator=torch.Generator(device="cpu").manual_seed(seed), **kwargs).images[0]
+    gen_s = time.time() - t1
+
     out_dir = Path(args.out).expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / f"verify_{args.width}x{args.height}.png"
-    image.save(dest)
+    raw_path = out_dir / f"verify_{args.task}_{render_w}x{render_h}_raw.png"
+    image.convert("RGB").save(raw_path)
 
-    print(f"出图 {time.time() - t1:.1f}s，尺寸 {image.size}，HBM 峰值 "
+    t2 = time.time()
+    final = export_image(image, export_size)
+    dest = out_dir / f"verify_{args.task}_{final.size[0]}x{final.size[1]}.png"
+    final.save(dest)
+    export_s = time.time() - t2
+
+    print(f"渲染 {gen_s:.1f}s（{render_w}x{render_h}），HBM 峰值 "
           f"{torch.npu.max_memory_allocated() / 2**30:.1f} GB")
+    print(f"导出 {export_s:.2f}s → {final.size[0]}x{final.size[1]}")
     print(f"已保存 {dest}")
-    print("跑通后即可：bash scripts/go.sh --limit 5")
+    print(f"         {raw_path}（2K 原图，可对比锐度）")
+
+    print("\n质量指标（交付图）：")
+    metrics = qc_metrics(dest)
+    for key, name in (("sharp", "锐度"), ("noise", "噪声"), ("band_h", "横条"), ("band_v", "竖条")):
+        print(f"  {name} {metrics[key]:.4f}")
+    print("  参考：同一提示词直接出 1K 时，锐度通常低 40% 以上、条带能量高一个量级")
+    print("\n跑通后即可：bash scripts/go.sh --small")
 
 
 if __name__ == "__main__":

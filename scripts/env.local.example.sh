@@ -14,5 +14,5 @@ export MODEL_DIR=$DATA_ROOT/models/Qwen-Image-2.1-Turbo
 export MODEL=$MODEL_DIR
 
 # 出图与日志
-export OUT_DIR=$DATA_ROOT/outputs/dataset_v1
+export OUT_DIR=$DATA_ROOT/outputs/dataset_v3
 export LOG_DIR=$DATA_ROOT/logs

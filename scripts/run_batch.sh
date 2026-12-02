@@ -2,10 +2,12 @@
 # 批量出图：动态挑 N 张最空的卡（默认 2 张），一卡一个进程、一卡一个分片。
 #
 # 用法：
-#   bash scripts/run_batch.sh                 # A/B/C 全量 6000 张（默认 --count 2000）
+#   bash scripts/run_batch.sh                 # A/B/C 全量 4500 张（每类 1500）
 #   bash scripts/run_batch.sh --small         # 小批量预览：每类 20 张
-#   bash scripts/run_batch.sh --count 1000    # 每类 1000 张
+#   bash scripts/run_batch.sh --count 100     # 每类 100 张
 #   bash scripts/run_batch.sh --task A        # 只跑任务 A
+#   bash scripts/run_batch.sh --keep-source   # 额外保留 2K 原图（默认只留 1080p 交付图）
+#   bash scripts/run_batch.sh --seed-salt 2   # 换种子补图（质检淘汰后用）
 #   N=3 bash scripts/run_batch.sh             # 用 3 张卡
 #   CARDS="4 6" bash scripts/run_batch.sh     # 指定卡号，跳过自动挑选
 #   WAIT=1 bash scripts/run_batch.sh          # 前台等全部结束并统计（go.sh 用）
@@ -28,7 +30,7 @@ N="${N:-2}"
 CARDS="${CARDS:-auto}"
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-20000}"
 MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
-OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v1}"
+OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v3}"
 LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
 mkdir -p "$LOG_DIR"
 

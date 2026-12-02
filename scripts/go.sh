@@ -3,10 +3,11 @@
 # 断线、关窗口、SSH 掉线都不影响；重新执行同一条命令即回到会话。
 #
 # 用法：
-#   bash scripts/go.sh                  # A/B/C 全量 6000 张（默认 --count 2000）
+#   bash scripts/go.sh                  # A/B/C 全量 4500 张（每类 1500）
 #   bash scripts/go.sh --small          # 小批量预览：每类 20 张
-#   bash scripts/go.sh --count 1000     # 每类 1000 张
+#   bash scripts/go.sh --count 100      # 每类 100 张
 #   bash scripts/go.sh --task A         # 只跑任务 A（参数原样传给 gen_images.py）
+#   bash scripts/go.sh --seed-salt 2    # 质检淘汰后补图，换种子重出
 #   SESSION=myrun bash scripts/go.sh    # 换会话名
 #
 # tmux 用独立 socket（-L gaoang），不与同账号其他实习生的会话撞名。
@@ -21,7 +22,7 @@ if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
 fi
 LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
 MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
-OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v1}"
+OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v3}"
 SESSION="${SESSION:-gaoang_gen}"
 SOCKET="${SOCKET:-gaoang}"
 RUNNER="$LOG_DIR/_go_runner.sh"
