@@ -2,11 +2,13 @@
 # -*- coding: utf-8 -*-
 """Qwen-Image-2.1-Turbo 批量出图（diffusers + torch_npu，不依赖 ComfyUI）
 
-先验证一张：
-    python scripts/verify_one.py --model ~/gaoang/models/Qwen-Image-2.1-Turbo
+提示词数据在 prompts/skeleton_data.py（骨架 × 槽位），本脚本负责展开计划 + 循环出图。
 
 看计划（不跑模型）：
-    python scripts/gen_images.py --dry-run
+    python scripts/gen_images.py --dry-run                      # 每类 2000 张（默认）
+    python scripts/gen_images.py --dry-run --small              # 每类 20 张小批量预览
+    python scripts/gen_images.py --dry-run --count 1000         # 每类 1000 张
+    python scripts/gen_images.py --dry-run --task A             # 只看任务 A
 
 正式跑（一卡一个进程，由 run_batch.sh 分配卡）：
     ASCEND_RT_VISIBLE_DEVICES=4 python scripts/gen_images.py --num-shards 2 --shard 0
@@ -14,8 +16,9 @@
 设计约束：
 - 只下 diffusers 目录格式的权重（Qwen/Qwen-Image-2.1-Turbo），不是 ComfyUI 单文件；
 - bf16，不走 int8/fp16；
-- 8 步调度烘焙在权重里，默认不传步数；确需覆盖才用 --steps；
-- CFG=1（Turbo 原路径），负向提示词无效，排除项只能写进正向描述。
+- 8 步调度烘焙在权重里，默认不传步数；
+- CFG=1（Turbo 原路径），负向提示词无效，排除项只能写进正向描述；
+- 分辨率 1920×1088（16 的倍数 / 32 的倍数，1080p 无人机视频帧形态）。
 """
 
 import argparse
@@ -28,54 +31,11 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # 让 skeleton_data 可导入
 from env_local import default_model, default_out, load_env_local  # noqa: E402
-from npu_patches import apply_npu_patches  # noqa: E402
+from prompts import skeleton_data as SK  # noqa: E402
 
 load_env_local()
-
-# ---------------------------------------------------------------- 组合变量
-
-# 5 个机位：高度/俯角/路面走向不同，用来制造构图差异（换种子不会带来这个）。
-# 任务 A 目标是两轮车，飞太高只剩十几个像素，压在 80~150m；任务 B 是大目标，可到 180m。
-CAMERAS = {
-    "A": [
-        "无人机航拍照片，约80米高度，正俯视90°，路面纵向贯穿画面，柏油路面颗粒与车道线纹理清晰，两轮车在画面中约占宽度 3%~5%",
-        "无人机航拍照片，约100米高度，45°斜俯视，等效24mm广角，路面自画面左下方斜向延伸至右上方，两轮车在画面中约占宽度 2%~4%",
-        "无人机航拍照片，约120米高度，45°斜俯视，等效24mm广角，路面纵向延伸至画面上方并消失在远端，两轮车在画面中约占宽度 2%~3%",
-        "无人机航拍照片，约150米高度，30°低斜视，路面自画面右下方斜向延伸至左上方，透视压缩明显，两轮车在画面中约占宽度 1.5%~2.5%",
-        "无人机航拍照片，约100米高度，60°陡斜视，等效24mm广角，路面横向贯穿画面，车辆投影方向一致，两轮车在画面中约占宽度 3%~5%",
-    ],
-    "B": [
-        "无人机航拍照片，约120米高度，45°斜俯视，等效24mm广角，路面纵向延伸至画面上方并消失在远端，作业区在画面中约占宽度 25%~40%",
-        "无人机航拍照片，约150米高度，30°低斜视，等效24mm广角，路面自画面左下方斜向延伸至右上方，作业区在画面中约占宽度 20%~30%",
-        "无人机航拍照片，约100米高度，正俯视90°，路面纵向贯穿画面，锥桶与车辆的空间关系清晰，作业区在画面中约占宽度 30%~45%",
-        "无人机航拍照片，约180米高度，30°低斜视，路面自画面右下方斜向延伸至左上方，透视压缩明显，作业区在画面中约占宽度 15%~25%",
-        "无人机航拍照片，约120米高度，60°陡斜视，等效24mm广角，路面横向贯穿画面，作业区在画面中约占宽度 25%~35%",
-    ],
-}
-
-DAY_LIGHTS = [
-    "晴天正午顶光，阴影短而硬",
-    "阴天散射光，阴影柔和、整体对比度偏低",
-    "小雨后湿路面，路面有镜面反光与积水痕迹",
-    "薄雾清晨，远景轻微雾化、对比度降低",
-]
-
-NIGHT_LIGHTS = [
-    "夜间路灯照明，路面呈暖黄色光斑，车灯拖出短光带",
-    "夜间雨后湿路面，灯光在路面拉出长条倒影",
-    "夜间施工照明车提供局部强光，作业区外暗部较深",
-    "深夜低照度环境，画面整体偏暗、暗部细节较少",
-]
-
-STYLE = (
-    "真实航拍实拍质感，非CG渲染、非游戏画面，中国大陆道路靠右通行，"
-    "车辆沿车道驶向远处，画面为纯净的实拍摄影画面，四个边角自然衔接路侧环境，"
-    "画面元素简洁，只包含路面、车辆、护栏、绿化带等必要物体"
-)
-
-GROUP_LABEL = {"pos": "违规/施工（正样本）", "hardneg": "难负样本", "neg": "普通负样本"}
-GROUP_ORDER = {"pos": 0, "hardneg": 1, "neg": 2}
 
 
 # ---------------------------------------------------------------- 计划展开
@@ -85,50 +45,51 @@ def _seed_of(*parts):
     return int(hashlib.sha256(raw).hexdigest()[:12], 16)
 
 
-def load_scenes(path):
-    rows = []
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            if row.get("scene_id"):
-                rows.append(row)
-    return rows
+def evenly_pick(seq, n):
+    """从组合列表里均匀取 n 个（按索引等间距），保证每个骨架/属性/机位/光照都被覆盖。"""
+    if n >= len(seq):
+        return list(seq)
+    idxs = [int(round(i * (len(seq) - 1) / (n - 1))) for i in range(n)]
+    return [seq[i] for i in idxs]
 
 
-def build_plan(scenes, task=None):
-    """每个场景 10 张 = 5 机位 × 2 光照；同组相邻场景轮换光照，保证 4 种天气都覆盖。"""
-    by_task = {}
-    for row in scenes:
-        if task and row["task"] != task:
-            continue
-        by_task.setdefault(row["task"], []).append(row)
-
+def build_plan(task=None, per_class=2000):
+    """每个任务：骨架 × 属性 × 机位 × 光照 笛卡尔展开，再按三组目标张数均匀抽样。"""
+    targets = SK.group_counts(per_class)
     plan = []
-    for task_name in sorted(by_task):
-        rows = sorted(by_task[task_name], key=lambda r: (GROUP_ORDER[r["group"]], r["scene_id"]))
-        cameras = CAMERAS.get(task_name, CAMERAS["A"])
-        counters = {}
-        for i, row in enumerate(rows):
-            pool = row.get("pool", "day").strip() or "day"
-            lights = NIGHT_LIGHTS if pool == "night" else DAY_LIGHTS
-            pair = lights[:2] if i % 2 == 0 else lights[2:]
-            for cam_idx, cam in enumerate(cameras, 1):
-                for light_idx, light in enumerate(pair, 1):
-                    counters[row["group"]] = counters.get(row["group"], 0) + 1
-                    item_id = f'{task_name}_{row["group"]}_{counters[row["group"]]:03d}'
-                    plan.append({
-                        "id": item_id,
-                        "task": task_name,
-                        "group": row["group"],
-                        "label": GROUP_LABEL[row["group"]],
-                        "is_violation": row["group"] == "pos",
-                        "scene_id": row["scene_id"],
-                        "note": row.get("note", ""),
-                        "pool": pool,
-                        "camera": cam_idx,
-                        "light": light_idx,
-                        "seed": _seed_of(row["scene_id"], cam_idx, light_idx),
-                        "prompt": f'{cam}，{row["prompt_body"]}，{light}，{STYLE}',
-                    })
+    for tname in SK.TASKS:
+        if task and tname != task:
+            continue
+        cameras = SK.CAMERAS[tname]
+        for group in SK.GROUP_ORDER:
+            target = targets[group]
+            skeletons = SK.SKELETONS[tname][group]
+            attrs = SK.ATTRIBUTES[tname].get(group, []) or [None]
+            combos = []
+            for si, skel in enumerate(skeletons):
+                for ai, attr in enumerate(attrs):
+                    body = skel.replace("{tgt}", attr) if attr else skel
+                    for ci, cam in enumerate(cameras, 1):
+                        for li, light in enumerate(SK.LIGHTS, 1):
+                            combos.append({
+                                "task": tname, "group": group,
+                                "skeleton": si, "attr": ai if attr else -1,
+                                "camera": ci, "light": li,
+                                "light_text": light,
+                                "prompt": f"{cam}，{body}，{light}，{SK.STYLE}",
+                            })
+            if target > len(combos):
+                sys.exit(f"{tname}/{group} 组合数 {len(combos)} 小于目标 {target}，请增加骨架或属性")
+            picked = evenly_pick(combos, target)
+            seq = 0
+            for c in picked:
+                seq += 1
+                c["id"] = f"{tname}_{group}_{seq:04d}"
+                c["label"] = SK.GROUP_LABEL[group]
+                c["is_violation"] = group == "pos"
+                c["pool"] = "night" if c["light"] > len(SK.LIGHTS_DAY) else "day"
+                c["seed"] = _seed_of(tname, group, c["skeleton"], c["attr"], c["camera"], c["light"])
+                plan.append(c)
     return plan
 
 
@@ -155,7 +116,6 @@ def load_pipeline(model_dir, device, dtype_name, vae_tiling, offload):
     except TypeError:
         pipe = QwenImage21Pipeline.from_pretrained(model_dir, torch_dtype=dtype)
     pipe = pipe.to(device)
-    apply_npu_patches(pipe)
     pipe.set_progress_bar_config(disable=True)
     if vae_tiling:
         try:
@@ -204,20 +164,20 @@ def main():
     here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description="Qwen-Image-2.1-Turbo 批量出图（diffusers）")
     ap.add_argument("--model", default=default_model())
-    ap.add_argument("--scenes", default=str(here.parent / "prompts" / "scenes.csv"))
     ap.add_argument("--out", default=default_out())
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--dtype", choices=["bf16", "fp16"], default="bf16")
-    ap.add_argument("--width", type=int, default=2400)
-    ap.add_argument("--height", type=int, default=1792)
-    ap.add_argument("--task", choices=["A", "B"])
+    ap.add_argument("--width", type=int, default=1920)
+    ap.add_argument("--height", type=int, default=1088)
+    ap.add_argument("--task", choices=["A", "B", "C"])
+    ap.add_argument("--count", type=int, default=2000, help="每类总量：1000 或 2000")
+    ap.add_argument("--small", action="store_true", help="小批量预览：每类 正10/难负5/负5")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--num-shards", type=int, default=1)
     ap.add_argument("--steps", type=int, default=None, help="默认用权重内置的 8 步调度，别乱改")
     ap.add_argument("--cfg", type=float, default=None, help="默认 1；调高才可能让负向提示词生效")
-    ap.add_argument("--vae-tiling", action="store_true", help="强制开启（3MP 以上默认已开）")
-    ap.add_argument("--no-vae-tiling", action="store_true", help="关闭，通常只在排错时用")
+    ap.add_argument("--vae-tiling", action="store_true", help="解码吃紧时开")
     ap.add_argument("--offload", action="store_true", help="显存吃紧时开，速度明显变慢")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--audit", nargs="+", metavar="META_JSONL")
@@ -229,9 +189,10 @@ def main():
 
     for name, value in (("width", args.width), ("height", args.height)):
         if value % 32 != 0:
-            sys.exit(f"{name}={value} 不是 32 的倍数；Qwen 的 VAE 是 16 倍压缩，官方预设都是 32 的倍数")
+            sys.exit(f"{name}={value} 不是 32 的倍数；Qwen 的 VAE 是 16 倍压缩，宽高须为 32 的倍数")
 
-    plan = build_plan(load_scenes(Path(args.scenes)), args.task)
+    per_class = "small" if args.small else args.count
+    plan = build_plan(args.task, per_class)
     if args.limit:
         plan = plan[:args.limit]
     if args.num_shards > 1:
@@ -241,10 +202,12 @@ def main():
     out_root.mkdir(parents=True, exist_ok=True)
 
     if args.dry_run:
-        plan_csv = out_root / f"plan{'_' + args.task if args.task else ''}.csv"
+        suffix = "_" + args.task if args.task else ""
+        plan_csv = out_root / f"plan{suffix}.csv"
         with open(plan_csv, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=["id", "task", "group", "label", "is_violation",
-                                                   "scene_id", "pool", "camera", "light", "seed", "prompt"])
+                                                   "pool", "skeleton", "attr", "camera", "light",
+                                                   "seed", "prompt"])
             writer.writeheader()
             for item in plan:
                 writer.writerow({k: item[k] for k in writer.fieldnames})
@@ -272,13 +235,6 @@ def main():
         print(f"续跑：已完成 {len(done)} 张，跳过")
 
     pipe, torch = load_pipeline(args.model, args.device, args.dtype, args.vae_tiling, args.offload)
-    # 4.3MP 解码的激活值远超采样阶段，默认开 tiling，否则必 OOM
-    if not args.no_vae_tiling and args.width * args.height >= 3_000_000:
-        try:
-            pipe.vae.enable_tiling()
-            print("已开启 VAE tiling（4.3MP 解码必需）")
-        except Exception as exc:
-            print(f"VAE tiling 开启失败，忽略：{exc}")
 
     ok = fail = 0
     started_all = time.time()
@@ -308,9 +264,10 @@ def main():
         record = {
             "id": item["id"], "task": item["task"], "group": item["group"],
             "label": item["label"], "is_violation": item["is_violation"],
-            "scene_id": item["scene_id"], "note": item["note"], "pool": item["pool"],
-            "camera": item["camera"], "light": item["light"], "seed": item["seed"],
-            "prompt": item["prompt"], "width": args.width, "height": args.height,
+            "pool": item["pool"], "skeleton": item["skeleton"], "attr": item["attr"],
+            "camera": item["camera"], "light": item["light"], "light_text": item["light_text"],
+            "seed": item["seed"], "prompt": item["prompt"],
+            "width": args.width, "height": args.height,
             "steps": args.steps, "cfg": args.cfg if args.cfg is not None else 1,
             "model": "Qwen-Image-2.1-Turbo", "dtype": args.dtype, "device": args.device,
             "image": str(dest.relative_to(out_root)).replace("\\", "/"),
@@ -352,8 +309,7 @@ def audit(meta_paths):
             except Exception:
                 broken.append(rec["image"])
     for key in sorted(counts):
-        target = 130 if key.endswith("/pos") else 50 if key.endswith("/hardneg") else 20
-        print(f"{key}: {counts[key]}/{target}")
+        print(f"{key}: {counts[key]}")
     print(f"总记录 {len(records)} 张，缺文件 {len(missing)}，损坏 {len(broken)}")
     if missing:
         print("缺失示例：" + ", ".join(missing[:5]))

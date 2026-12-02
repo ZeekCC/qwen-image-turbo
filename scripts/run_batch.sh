@@ -2,9 +2,10 @@
 # 批量出图：动态挑 N 张最空的卡（默认 2 张），一卡一个进程、一卡一个分片。
 #
 # 用法：
-#   bash scripts/run_batch.sh                 # A+B 全量 400 张
+#   bash scripts/run_batch.sh                 # A/B/C 全量 6000 张（默认 --count 2000）
+#   bash scripts/run_batch.sh --small         # 小批量预览：每类 20 张
+#   bash scripts/run_batch.sh --count 1000    # 每类 1000 张
 #   bash scripts/run_batch.sh --task A        # 只跑任务 A
-#   bash scripts/run_batch.sh --limit 5       # 每片只跑 5 张（试跑）
 #   N=3 bash scripts/run_batch.sh             # 用 3 张卡
 #   CARDS="4 6" bash scripts/run_batch.sh     # 指定卡号，跳过自动挑选
 #   WAIT=1 bash scripts/run_batch.sh          # 前台等全部结束并统计（go.sh 用）

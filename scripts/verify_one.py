@@ -6,7 +6,7 @@
     python scripts/verify_one.py --width 1024 --height 768      # 先用小图验证链路
     python scripts/verify_one.py --model ~/gaoang/models/Qwen-Image-2.1-Turbo
 
-这一步只验证三件事：diffusers 能加载、torch_npu 算子能跑、4:3 尺寸能出图。
+这一步只验证三件事：diffusers 能加载、torch_npu 算子能跑、1920×1088 尺寸能出图。
 跑通后再用 gen_images.py 批量。
 """
 
@@ -22,10 +22,10 @@ from npu_patches import apply_npu_patches  # noqa: E402
 load_env_local()
 
 SAMPLE_PROMPT = (
-    "无人机航拍照片，约120米高度，45°斜俯视，等效24mm广角，路面纵向延伸至画面上方并消失在远端，"
+    "无人机航拍照片，约120米高度，90°正俯视，路面纵向贯穿画面，柏油路面颗粒与车道线纹理清晰，"
     "两轮车在画面中约占宽度 2%~3%，中国高速公路单向四车道加右侧应急车道，白色虚线与应急车道实线清晰；"
-    "一辆外卖电动车停在应急车道紧靠波形梁护栏处，骑手戴头盔、后座有方形保温箱；"
-    "相邻行车道上有一辆白色轿车正在驶过；晴天正午顶光，阴影短而硬，"
+    "一辆深灰色电动自行车（骑手戴头盔、后座有方形保温箱）停在应急车道紧靠波形梁护栏处；"
+    "中央隔离带为绿篱，路面有淡轮胎印，晴天正午顶光，阴影短而硬，"
     "真实航拍实拍质感，非CG渲染、非游戏画面，中国大陆道路靠右通行，车辆沿车道驶向远处"
 )
 
@@ -34,8 +34,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=default_model())
     ap.add_argument("--prompt", default=SAMPLE_PROMPT)
-    ap.add_argument("--width", type=int, default=2400)
-    ap.add_argument("--height", type=int, default=1792)
+    ap.add_argument("--width", type=int, default=1920)
+    ap.add_argument("--height", type=int, default=1088)
     ap.add_argument("--seed", type=int, default=12345)
     ap.add_argument("--steps", type=int, default=None)
     ap.add_argument("--no-vae-tiling", action="store_true",

@@ -3,9 +3,10 @@
 # 断线、关窗口、SSH 掉线都不影响；重新执行同一条命令即回到会话。
 #
 # 用法：
-#   bash scripts/go.sh                  # A+B 全量 400 张
+#   bash scripts/go.sh                  # A/B/C 全量 6000 张（默认 --count 2000）
+#   bash scripts/go.sh --small          # 小批量预览：每类 20 张
+#   bash scripts/go.sh --count 1000     # 每类 1000 张
 #   bash scripts/go.sh --task A         # 只跑任务 A（参数原样传给 gen_images.py）
-#   bash scripts/go.sh --limit 5        # 每片先出 5 张试跑
 #   SESSION=myrun bash scripts/go.sh    # 换会话名
 #
 # tmux 用独立 socket（-L gaoang），不与同账号其他实习生的会话撞名。
@@ -61,6 +62,5 @@ fi
 if [ -n "${TMUX:-}" ]; then
     tmux -L "$SOCKET" switch-client -t "$SESSION"
 else
-    echo "进入会话后：离开按 Ctrl-b 再按 d；不要用 Ctrl-C（会中断批量）"
     tmux -L "$SOCKET" attach -t "$SESSION"
 fi
