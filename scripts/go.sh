@@ -4,7 +4,7 @@
 #
 # 用法：
 #   bash scripts/go.sh                  # A/B/C 全量 4500 张（每类 1500）
-#   bash scripts/go.sh --small          # 小批量预览：每类 20 张
+#   bash scripts/go.sh --small          # 小批量预览：每类 20 张（自动写到 <OUT_DIR>_smoke）
 #   bash scripts/go.sh --count 100      # 每类 100 张
 #   bash scripts/go.sh --task A         # 只跑任务 A（参数原样传给 gen_images.py）
 #   bash scripts/go.sh --seed-salt 2    # 质检淘汰后补图，换种子重出
