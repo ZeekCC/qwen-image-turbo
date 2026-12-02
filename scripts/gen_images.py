@@ -54,29 +54,36 @@ def evenly_pick(seq, n):
 
 
 def build_plan(task=None, per_class=2000):
-    """每个任务：骨架 × 属性 × 机位 × 光照 笛卡尔展开，再按三组目标张数均匀抽样。"""
+    """每个任务：骨架 × 属性 × 机位 × 光照 笛卡尔展开，再按三组目标张数均匀抽样。
+
+    关键约束：机位视图对三组共用且不含任何目标词；目标尺度只在 pos 组追加，
+    否则负样本会被强行画出目标（上一版正负样本混淆的根因）。
+    """
     targets = SK.group_counts(per_class)
     plan = []
     for tname in SK.TASKS:
         if task and tname != task:
             continue
-        cameras = SK.CAMERAS[tname]
         for group in SK.GROUP_ORDER:
             target = targets[group]
             skeletons = SK.SKELETONS[tname][group]
             attrs = SK.ATTRIBUTES[tname].get(group, []) or [None]
+            scales = SK.SCALES[tname] if group == "pos" else [None] * len(SK.CAMERA_VIEWS)
             combos = []
             for si, skel in enumerate(skeletons):
                 for ai, attr in enumerate(attrs):
                     body = skel.replace("{tgt}", attr) if attr else skel
-                    for ci, cam in enumerate(cameras, 1):
+                    for ci, cam in enumerate(SK.CAMERA_VIEWS, 1):
+                        scale = scales[ci - 1]
                         for li, light in enumerate(SK.LIGHTS, 1):
+                            parts = [cam, body] + ([scale] if scale else []) + [light, SK.STYLE]
                             combos.append({
                                 "task": tname, "group": group,
                                 "skeleton": si, "attr": ai if attr else -1,
                                 "camera": ci, "light": li,
+                                "scale": scale or "",
                                 "light_text": light,
-                                "prompt": f"{cam}，{body}，{light}，{SK.STYLE}",
+                                "prompt": "，".join(parts),
                             })
             if target > len(combos):
                 sys.exit(f"{tname}/{group} 组合数 {len(combos)} 小于目标 {target}，请增加骨架或属性")
@@ -213,7 +220,7 @@ def main():
         with open(plan_csv, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=["id", "task", "group", "label", "is_violation",
                                                    "pool", "skeleton", "attr", "camera", "light",
-                                                   "seed", "prompt"])
+                                                   "scale", "seed", "prompt"])
             writer.writeheader()
             for item in plan:
                 writer.writerow({k: item[k] for k in writer.fieldnames})
@@ -271,7 +278,8 @@ def main():
             "id": item["id"], "task": item["task"], "group": item["group"],
             "label": item["label"], "is_violation": item["is_violation"],
             "pool": item["pool"], "skeleton": item["skeleton"], "attr": item["attr"],
-            "camera": item["camera"], "light": item["light"], "light_text": item["light_text"],
+            "camera": item["camera"], "light": item["light"], "scale": item["scale"],
+            "light_text": item["light_text"],
             "seed": item["seed"], "prompt": item["prompt"],
             "width": args.width, "height": args.height,
             "steps": args.steps, "cfg": args.cfg if args.cfg is not None else 1,
