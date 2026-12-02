@@ -74,13 +74,41 @@ def evenly_pick(seq, n):
     return [seq[i] for i in idxs]
 
 
+def split_by_weight(weights, total):
+    """按骨架权重把 total 张分到各骨架，保证每个骨架至少 1 张、合计恰为 total。
+
+    权重 1.0 的骨架（应急车道 / 硬路肩 / 港湾停车带）拿到的张数约是 0.45 权重的两倍多，
+    这是"目标主要落在路肩上"这条要求的落地点；要改比例只改 SKELETON_WEIGHTS。
+    """
+    n = len(weights)
+    if total <= 0:
+        return [0] * n
+    if total < n:
+        out = [0] * n
+        for i in sorted(range(n), key=lambda i: -weights[i])[:total]:
+            out[i] = 1
+        return out
+
+    base = [1] * n
+    rest = total - n
+    scale = sum(weights)
+    raw = [rest * w / scale for w in weights]
+    for i, value in enumerate(raw):
+        base[i] += int(value)
+    left = total - sum(base)
+    order = sorted(range(n), key=lambda i: base[i] - (1 + raw[i]))  # 余数大的先补
+    for i in order[:left]:
+        base[i] += 1
+    return base
+
+
 def build_prompt(cam, body, scale, light):
     """固定顺序拼提示词：机位 → 骨架 → 尺度 → 光照 → 成像质量 → 风格。"""
     return "，".join([cam, body, scale, light, SK.IMAGING, SK.STYLE])
 
 
 def build_plan(task=None, per_class=SK.PER_CLASS_DEFAULT, seed_salt=0):
-    """三类各自展开 骨架 × 属性 × 机位 × 光照，再等间距抽样到 per_class 张。
+    """三类各自展开 骨架 × 属性 × 数量 × 机位 × 光照，再按权重分到各骨架、等间距抽样。
 
     不再区分正 / 难负 / 普通负 —— 三类都是"目标存在"图，类别即标签。
     """
@@ -91,39 +119,57 @@ def build_plan(task=None, per_class=SK.PER_CLASS_DEFAULT, seed_salt=0):
         skeletons = SK.SKELETONS[tname]
         attrs = SK.ATTRIBUTES[tname]
         scales = SK.SCALES[tname]
+        counts = SK.COUNTS[tname]
         total = SK.combo_count(tname)
         if per_class > total:
-            sys.exit(f"{tname} 组合数 {total} 小于每类目标 {per_class}：需要增加骨架 / 属性 / 机位 / 光照")
+            sys.exit(f"{tname} 组合数 {total} 小于每类目标 {per_class}：需要增加骨架 / 属性 / 数量 / 机位 / 光照")
 
-        combos = []
-        for si, skel in enumerate(skeletons):
-            for ai, attr in enumerate(attrs):
-                body = skel.replace("{tgt}", attr)
-                for ci, cam in enumerate(SK.CAMERAS):
-                    for li, light in enumerate(SK.LIGHTS):
-                        combos.append({
-                            "task": tname,
-                            "scene_id": f"{tname}-{si + 1:02d}",
-                            "skeleton": si,
-                            "attr": ai,
-                            "camera": ci,
-                            "cam_tag": SK.CAMERA_TAGS[ci],
-                            "light": li,
-                            "night": li >= SK.NIGHT_FROM,
-                            "pool": "night" if li >= SK.NIGHT_FROM else "day",
-                            "scale": scales[ci],
-                            "light_text": light,
-                            "prompt": build_prompt(cam, body, scales[ci], light),
-                        })
-
-        picked = evenly_pick(combos, per_class)
-        for i, item in enumerate(picked, 1):
-            item["id"] = f"{tname}_{i:04d}"
-            item["task_name"] = SK.TASK_NAMES[tname]
-            item["target"] = SK.TASK_TARGET[tname]
-            item["seed"] = _seed_of(tname, item["skeleton"], item["attr"],
-                                    item["camera"], item["light"], seed_salt)
-            plan.append(item)
+        quotas = split_by_weight(SK.SKELETON_WEIGHTS[tname], per_class)
+        seq = 0
+        for si, (skel, quota) in enumerate(zip(skeletons, quotas)):
+            if quota <= 0:
+                continue
+            combos = []
+            # 每个骨架给轴起点加一个偏移（si）：小批量预览时（每骨架只抽 1~2 张）
+            # 不同骨架会落在不同的属性 / 机位 / 光照上，不会被"永远取第一个组合"压成两三个取值。
+            for ai_ in range(len(attrs)):
+                ai = (ai_ + si) % len(attrs)
+                attr = attrs[ai]
+                for cnt_ in range(len(counts)):
+                    cnt = counts[(cnt_ + si) % len(counts)]
+                    # 多目标时的相对位置轮换两种写法（一前一后 / 并排），避免整批只用一种
+                    n_sep = len(SK.SEPARATIONS.get(tname, {}).get(cnt, [""]))
+                    body = skel.replace("{tgt}", SK.render_target(tname, attr, cnt, (si + ai) % n_sep))
+                    for ci_ in range(len(SK.CAMERAS)):
+                        ci = (ci_ + si * 3) % len(SK.CAMERAS)
+                        for li_ in range(len(SK.LIGHTS)):
+                            li = (li_ + si * 5) % len(SK.LIGHTS)
+                            combos.append({
+                                "task": tname,
+                                "scene_id": f"{tname}-{si + 1:02d}",
+                                "lane": SK.LANE_TAGS[tname][si],
+                                "skeleton": si,
+                                "attr": ai,
+                                "count": cnt,
+                                "camera": ci,
+                                "cam_tag": SK.CAMERA_TAGS[ci],
+                                "light": li,
+                                "night": li >= SK.NIGHT_FROM,
+                                "pool": "night" if li >= SK.NIGHT_FROM else "day",
+                                "scale": scales[ci],
+                                "light_text": SK.LIGHTS[li],
+                                "prompt": build_prompt(SK.CAMERAS[ci], body, scales[ci], SK.LIGHTS[li]),
+                            })
+            if quota > len(combos):
+                sys.exit(f"{tname}-{si + 1:02d} 只有 {len(combos)} 个组合，不足以支撑配额 {quota}")
+            for item in evenly_pick(combos, quota):
+                seq += 1
+                item["id"] = f"{tname}_{seq:04d}"
+                item["task_name"] = SK.TASK_NAMES[tname]
+                item["target"] = SK.TASK_TARGET[tname]
+                item["seed"] = _seed_of(tname, item["skeleton"], item["attr"], item["count"],
+                                        item["camera"], item["light"], seed_salt)
+                plan.append(item)
     return plan
 
 
@@ -138,14 +184,23 @@ def report_plan(plan):
               f"唯一提示词 {len({p['prompt'] for p in items})} 条")
         for key, label, size in (("skeleton", "骨架", len(SK.SKELETONS[tname])),
                                  ("attr", "属性", len(SK.ATTRIBUTES[tname])),
+                                 ("count", "数量", len(SK.COUNTS[tname])),
                                  ("camera", "机位", len(SK.CAMERAS)),
                                  ("light", "光照", len(SK.LIGHTS))):
             counts = {}
             for p in items:
                 counts[p[key]] = counts.get(p[key], 0) + 1
             print(f"   {label} {len(counts)}/{size} 个取值被用到，每个 {min(counts.values())}~{max(counts.values())} 张")
+        lanes = {}
+        for p in items:
+            lanes[p["lane"]] = lanes.get(p["lane"], 0) + 1
+        lane_text = "，".join(f"{k} {v} 张（{v / len(items):.0%}）"
+                             for k, v in sorted(lanes.items(), key=lambda kv: -kv[1]))
+        print(f"   位置：{lane_text}")
         night = sum(1 for p in items if p["night"])
         print(f"   夜间 {night} 张（{night / len(items):.1%}）")
+        high = sum(1 for p in items if p["camera"] >= 7)
+        print(f"   机位 ≥150m {high} 张（{high / len(items):.0%}），其余 ≤120m")
 
 
 # ---------------------------------------------------------------- 模型
@@ -421,8 +476,8 @@ def main():
     if args.dry_run:
         suffix = "_" + args.task if args.task else ""
         plan_csv = out_root / f"plan{suffix}.csv"
-        fields = ["id", "task", "task_name", "scene_id", "skeleton", "attr", "camera", "cam_tag",
-                  "light", "pool", "night", "scale", "seed", "prompt"]
+        fields = ["id", "task", "task_name", "scene_id", "lane", "skeleton", "attr", "count",
+                  "camera", "cam_tag", "light", "pool", "night", "scale", "seed", "prompt"]
         with open(plan_csv, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=fields)
             writer.writeheader()
@@ -489,7 +544,8 @@ def main():
         record = {
             "id": item["id"], "task": item["task"], "task_name": item["task_name"],
             "label": item["task_name"], "target": item["target"],
-            "scene_id": item["scene_id"], "skeleton": item["skeleton"], "attr": item["attr"],
+            "scene_id": item["scene_id"], "lane": item["lane"],
+            "skeleton": item["skeleton"], "attr": item["attr"], "count": item["count"],
             "camera": item["camera"], "cam_tag": item["cam_tag"], "light": item["light"],
             "pool": item["pool"], "night": item["night"],
             "scale": item["scale"], "light_text": item["light_text"],
