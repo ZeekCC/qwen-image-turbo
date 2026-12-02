@@ -21,9 +21,14 @@ if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
 fi
 LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
 MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
+OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v1}"
 SESSION="${SESSION:-gaoang_gen}"
 SOCKET="${SOCKET:-gaoang}"
 RUNNER="$LOG_DIR/_go_runner.sh"
+# 挑卡阈值：910B2 每卡 64GB，集群基线占用约 13GB，默认 8GB 会把所有卡都挡掉。
+SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-20000}"
+N="${N:-2}"
+CARDS="${CARDS:-auto}"
 
 mkdir -p "$LOG_DIR"
 
@@ -47,10 +52,16 @@ else
     cat > "$RUNNER" <<EOF
 #!/usr/bin/env bash
 cd "$REPO_DIR" || exit 1
-echo "[$(date '+%F %T')] 开始批量（动态挑卡）"
+# tmux 服务器会沿用旧的环境，命令行传进来的变量到不了这里，必须显式写进 runner。
+export SKIP_IF_USED_MB="$SKIP_IF_USED_MB"
+export N="$N"
+export CARDS="$CARDS"
+export OUT_DIR="$OUT_DIR"
+export LOG_DIR="$LOG_DIR"
+echo "[$(date '+%F %T')] 开始批量（动态挑卡，阈值 \${SKIP_IF_USED_MB}MB）"
 WAIT=1 bash scripts/run_batch.sh $*
 echo
-echo "[$(date '+%F %T')] 全部结束。产物：$HOME/gaoang/outputs/dataset_v1"
+echo "[$(date '+%F %T')] 全部结束。产物：$OUT_DIR"
 echo "可以 Ctrl-b d 离开，用 bash scripts/go.sh 再回来。"
 exec bash
 EOF
