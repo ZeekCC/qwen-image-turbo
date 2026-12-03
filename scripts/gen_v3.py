@@ -240,8 +240,18 @@ def generate(pipe, torch, item, extra):
                 generator=gen, **extra).images[0]
 
 
-def free_hbm_gb(torch):
-    """当前设备空闲显存（GB）；读不到返回 None。"""
+def probe_free_hbm_gb():
+    """**加载权重之前**的空闲显存（GB）；无 NPU 或读不到返回 None。
+
+    时点是关键：加载后我们自己的权重占约 30GB，干净卡也只剩约 21GB，
+    按加载后的数判"显存不足"会永远误触发 tiling。加载前干净卡空闲约 51.6GB，
+    阈值取 46GB：只有卡上确实有别人的任务（已用 >5.6GB）才降级 tiling。
+    """
+    try:
+        import torch
+        import torch_npu  # noqa: F401
+    except ImportError:
+        return None
     try:
         free_b, _ = torch.npu.mem_get_info()
         return free_b / 1024**3
@@ -340,17 +350,18 @@ def main():
         sys.exit(f"模型目录不存在：{args.model}（需要 diffusers 目录格式）")
     out_root.mkdir(parents=True, exist_ok=True)
 
-    pipe, torch = load_pipeline(args.model, args.device, args.vae_tiling, args.tile_size)
-    extra = call_kwargs(pipe)
-    tiling_on = bool(args.vae_tiling)
-
-    # 预检空闲显存：910B2 共 64GB，基线已用约 12.5GB → 干净卡空闲约 51.6GB，2K 直出实测可行。
-    # 阈值取 46GB：明显被别人占用的卡（已用 >18GB）才预开 tiling，干净卡保持直出（无接缝）。
-    if not tiling_on:
-        free_gb = free_hbm_gb(torch)
+    # 预检空闲显存（必须在加载前测，见 probe_free_hbm_gb 注释）：
+    # 干净卡直出（无接缝）；卡上确实有别人的任务才预开 tiling。
+    pre_tiling = bool(args.vae_tiling)
+    if not pre_tiling:
+        free_gb = probe_free_hbm_gb()
         if free_gb is not None and free_gb < 46:
-            tiling_on = enable_vae_tiling(pipe, args.tile_size)
-            print(f"空闲显存 {free_gb:.0f}GB < 46GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
+            pre_tiling = True
+            print(f"加载前空闲显存 {free_gb:.0f}GB < 46GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
+
+    pipe, torch = load_pipeline(args.model, args.device, pre_tiling, args.tile_size)
+    extra = call_kwargs(pipe)
+    tiling_on = pre_tiling
 
     ok = fail = skip = 0
     oom_streak = 0
