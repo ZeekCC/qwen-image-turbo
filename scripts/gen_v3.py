@@ -3,21 +3,20 @@
 """data_v3 批量出图（Qwen-Image-2.1-Turbo，diffusers + torch_npu）
 
 提示词数据在 prompts/prompt_data_v3.py，设计依据《提示词设计.md》(v5)。
-与旧版本完全隔离：默认输出 data_v3/（--small 写 data_v3_small/），**不写任何元数据**，
+与旧版本完全隔离：默认输出 data_v3/，**不写任何元数据**，
 断点续跑只看目标 PNG 是否已存在。
+小批量验证（--small）已冻结：验证已完成，只跑全量。
 
 用法：
     python scripts/gen_v3.py --dry-run               # 只看计划、配比与示例提示词（不加载模型）
-    python scripts/gen_v3.py --small                 # 小批量：每类 100 张 → data_v3_small/
     python scripts/gen_v3.py                         # 全量：每类 1400 张 → data_v3/
     python scripts/gen_v3.py --task A                # 只跑一类
     python scripts/gen_v3.py --seed-salt 2           # 质检淘汰后换种子补图
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
     N=3 bash scripts/run_v3.sh              # 全量，3 张卡
-    N=3 bash scripts/run_v3.sh --small      # 小批量，3 张卡
 
-手动分片（每张卡一个进程，--small 同样适用）：
+手动分片（每张卡一个进程）：
     ASCEND_RT_VISIBLE_DEVICES=4 python scripts/gen_v3.py --num-shards 2 --shard 0
     ASCEND_RT_VISIBLE_DEVICES=5 python scripts/gen_v3.py --num-shards 2 --shard 1
 
@@ -297,13 +296,13 @@ def main():
     ap.add_argument("--model", default=default_model())
     ap.add_argument("--out", default=None,
                     help="默认 /data_1/shixi/shixi_gaoang/outputs/data_v3（可用 DATA_ROOT 环境变量改根目录）；"
-                         "--small 自动用 data_v3_small，--count 非 1400 自动用 data_v3_nN"
+                         "--count 非 1400 自动用 data_v3_nN"
                          "（不读 OUT_DIR 环境变量，避免与旧版本混写）")
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--task", choices=PD.TASKS)
     ap.add_argument("--count", type=int, default=PD.PER_CLASS_FULL, help="每类张数，默认 1400")
     ap.add_argument("--small", action="store_true",
-                    help=f"小批量验证：每类 {PD.PER_CLASS_SMALL} 张 → data_v3_small/")
+                    help="已冻结：小批量验证已完成，直接跑全量；保留参数只为给出明确报错")
     ap.add_argument("--limit", type=int, default=0, help="只跑计划里的前 N 张（调试用）")
     ap.add_argument("--num-shards", type=int, default=1)
     ap.add_argument("--shard", type=int, default=0)
@@ -317,7 +316,10 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    per_class = PD.PER_CLASS_SMALL if args.small else args.count
+    if args.small:
+        sys.exit("小批量验证模式已冻结：验证已完成，直接跑全量（bash scripts/run_v3.sh）。")
+
+    per_class = args.count
     plan = build_plan(args.task, per_class, args.seed_salt)
     if args.limit:
         plan = plan[:args.limit]
@@ -328,9 +330,7 @@ def main():
         out_root = Path(args.out).expanduser()
     else:
         out_root = Path(data_root()) / "outputs" / "data_v3"
-        if args.small:
-            out_root = out_root.with_name("data_v3_small")
-        elif per_class != PD.PER_CLASS_FULL:
+        if per_class != PD.PER_CLASS_FULL:
             out_root = out_root.with_name(f"data_v3_n{per_class}")
     guard_out_dir(out_root)
 

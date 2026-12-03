@@ -11,13 +11,14 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_v3.sh --small        # 小批量：每类 100 张 → data_v3_small/
 #   bash scripts/run_v3.sh                # 全量：每类 1400 张 → data_v3/
 #   bash scripts/run_v3.sh --task A       # 只跑一类（参数原样透传给 gen_v3.py）
-#   N=4 bash scripts/run_v3.sh --small    # 用 4 张卡
+#   N=4 bash scripts/run_v3.sh            # 用 4 张卡
+#
+# 小批量验证（--small）已冻结：验证已完成，直接跑全量。
 #
 # 建议在 tmux 里跑，断线不掉：
-#   tmux new -s gen 'bash scripts/run_v3.sh --small; bash'
+#   tmux new -s gen 'bash scripts/run_v3.sh; bash'
 
 set -u
 
@@ -61,7 +62,7 @@ fi
 if ! "$PY_BIN" -c 'import torch, torch_npu' >/dev/null 2>&1; then
     echo "当前 python 没有 torch/torch_npu：$PY_BIN"
     echo "先激活环境再跑：conda activate $DATA_ROOT/environments/qwen-npu"
-    echo "或在 env.local.sh 里写好 ENV_PREFIX，或显式指定：PYTHON=/path/to/python bash scripts/run_v3.sh --small"
+    echo "或在 env.local.sh 里写好 ENV_PREFIX，或显式指定：PYTHON=/path/to/python bash scripts/run_v3.sh"
     exit 1
 fi
 if [ ! -f "$MODEL/model_index.json" ]; then
