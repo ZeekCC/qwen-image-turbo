@@ -13,9 +13,18 @@
     python scripts/gen_v3.py --task A                # 只跑一类
     python scripts/gen_v3.py --seed-salt 2           # 质检淘汰后换种子补图
 
-多卡分片（每张卡一个进程，--small 同样适用）：
+多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
+    N=3 bash scripts/run_v3.sh              # 全量，3 张卡
+    N=3 bash scripts/run_v3.sh --small      # 小批量，3 张卡
+
+手动分片（每张卡一个进程，--small 同样适用）：
     ASCEND_RT_VISIBLE_DEVICES=4 python scripts/gen_v3.py --num-shards 2 --shard 0
     ASCEND_RT_VISIBLE_DEVICES=5 python scripts/gen_v3.py --num-shards 2 --shard 1
+
+--dynamic 队列认领模式（run_v3.sh 内部使用，也可手动多开）：
+    遍历完整计划，每张图三态：.png 已存在 → 跳过；.lck 存在 → 他人在跑 → 跳过；
+    否则原子抢锁 → 生成 → 临时文件 rename 成 PNG → 删锁。失败写 .fail 标记；
+    连续 OOM 超过 --max-oom 次以退出码 42 退出，让 supervisor 换一张显存充裕的卡。
 
 为什么不在 1K 直接出图：Turbo 的 8 步 sigma 表按官方 2K（约 4.2 MP）烘焙蒸馏，
 1K 档属分布外推理，会糊、噪点、条带。本脚本始终 2752x1536 采样，
@@ -25,6 +34,7 @@ VAE 解码 OOM 时自动开 tiling（tile 1024）并重试同一张；不传 ste
 
 import argparse
 import hashlib
+import os
 import sys
 import time
 from pathlib import Path
@@ -207,11 +217,28 @@ def is_oom(exc):
     return "outofmemory" in f"{type(exc).__name__} {exc}".lower().replace(" ", "")
 
 
-def generate(pipe, torch, item):
+def call_kwargs(pipe):
+    """pipeline 支持就打开 KV cache（省文本编码时间）；不传 steps / cfg。"""
+    import inspect
+    if "use_kv_cache" in inspect.signature(pipe.__call__).parameters:
+        return {"use_kv_cache": True}
+    return {}
+
+
+def generate(pipe, torch, item, extra):
     """不传 steps / cfg：保持权重烘焙的 8 步调度与 CFG=1。"""
     gen = torch.Generator(device="cpu").manual_seed(item["seed"])
     return pipe(prompt=item["prompt"], width=RENDER_SIZE[0], height=RENDER_SIZE[1],
-                generator=gen).images[0]
+                generator=gen, **extra).images[0]
+
+
+def free_hbm_gb(torch):
+    """当前设备空闲显存（GB）；读不到返回 None。"""
+    try:
+        free_b, _ = torch.npu.mem_get_info()
+        return free_b / 1024**3
+    except Exception:
+        return None
 
 
 # ---------------------------------------------------------------- 导出（2K → 1080p）
@@ -251,6 +278,10 @@ def main():
     ap.add_argument("--seed-salt", type=int, default=0, help="质检淘汰补图时换种子")
     ap.add_argument("--vae-tiling", action="store_true", help="显存不够时才开，接缝会变网格条纹")
     ap.add_argument("--tile-size", type=int, default=1024)
+    ap.add_argument("--dynamic", action="store_true",
+                    help="队列认领模式：多进程共享同一计划，.png 跳过、.lck 认领、.fail 标记失败")
+    ap.add_argument("--max-oom", type=int, default=3,
+                    help="--dynamic 下连续 OOM 超过此次数以退出码 42 退出（让 supervisor 换卡）")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -277,6 +308,9 @@ def main():
             if items:
                 print(f"\n示例（{items[0]['id']}，{items[0]['cam']}，{items[0]['lane']}）：")
                 print(items[0]["prompt"])
+        print(f"\n计划合计 {len(plan)} 张")  # run_v3.sh 解析
+        print(f"EXPECTED={len(plan)}")
+        print(f"OUT_DIR={out_root}")
         return
 
     if not Path(args.model).expanduser().is_dir():
@@ -284,8 +318,18 @@ def main():
     out_root.mkdir(parents=True, exist_ok=True)
 
     pipe, torch = load_pipeline(args.model, args.device, args.vae_tiling, args.tile_size)
+    extra = call_kwargs(pipe)
+    tiling_on = bool(args.vae_tiling)
+
+    # 预检空闲显存：2K 直出峰值约 52GB，空闲不足时先开 tiling，避免第一张必 OOM 的双重代价
+    if not tiling_on:
+        free_gb = free_hbm_gb(torch)
+        if free_gb is not None and free_gb < 53:
+            tiling_on = enable_vae_tiling(pipe, args.tile_size)
+            print(f"空闲显存 {free_gb:.0f}GB < 53GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
 
     ok = fail = skip = 0
+    oom_streak = 0
     started = time.time()
     for idx, item in enumerate(plan, 1):
         dest_dir = out_root / item["task"]
@@ -295,26 +339,55 @@ def main():
             skip += 1
             continue
 
+        lock = None
+        if args.dynamic:
+            if dest.with_suffix(".fail").exists():
+                skip += 1  # 本轮已失败过，跳过；supervisor 下一轮会清标记重试
+                continue
+            lock = dest.with_suffix(".lck")
+            try:  # 原子认领：别的 worker 已持锁就跳过
+                fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+            except OSError:
+                skip += 1
+                continue
+
         t0 = time.time()
         try:
             try:
-                image = generate(pipe, torch, item)
+                image = generate(pipe, torch, item, extra)
             except Exception as exc:
                 # 卡上有别人占用时 2K 的 VAE 解码会 OOM：开 tiling 后立刻重试同一张
-                if not is_oom(exc):
+                if not is_oom(exc) or tiling_on:
                     raise
                 try:
                     torch.npu.empty_cache()
                 except Exception:
                     pass
                 print(f'  [{item["id"]}] 显存不足，开启 VAE tiling 后重试（质检留意网格接缝）', flush=True)
-                enable_vae_tiling(pipe, args.tile_size)
-                image = generate(pipe, torch, item)
-            export_image(image).save(dest)
+                tiling_on = enable_vae_tiling(pipe, args.tile_size)
+                image = generate(pipe, torch, item, extra)
+            tmp = dest.with_name(dest.name + ".tmp")
+            export_image(image).save(tmp)
+            os.replace(tmp, dest)  # 原子落盘，杜绝半写 PNG
+            oom_streak = 0
         except Exception as exc:
             fail += 1
+            if lock is not None:
+                dest.with_suffix(".fail").write_text(f"{type(exc).__name__}: {exc}", encoding="utf-8")
             print(f'  [{item["id"]}] 失败：{type(exc).__name__}: {exc}', flush=True)
+            if is_oom(exc):
+                oom_streak += 1
+                if args.dynamic and oom_streak >= args.max_oom:
+                    print(f"连续 {oom_streak} 次 OOM，退出码 42，让 supervisor 换一张显存充裕的卡", flush=True)
+                    sys.exit(42)
             continue
+        finally:
+            if lock is not None:
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
 
         ok += 1
         avg = (time.time() - started) / ok

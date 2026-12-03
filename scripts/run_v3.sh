@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# data_v3 动态多卡出图 supervisor。
+#
+# 工作方式：
+#   1. 从 gen_v3.py --dry-run 解析计划总数与输出目录；
+#   2. 挑 N 张最空的卡（默认 3），每卡启动一个 --dynamic worker（队列认领：.png 跳过、
+#      .lck 原子认领、.fail 标记失败，已跑过的图自动跳过）；
+#   3. 轮询收割：worker 异常退出（含连续 OOM 退出码 42）→ 立刻挑一张当前最空的卡补上，
+#      实现"某张卡显存不够就动态切换到显存充裕的卡"；
+#   4. 全部完成（PNG 数达标）后退出；worker 全灭但计划未完时清残余锁/失败标记开新一轮
+#      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
+#
+# 用法：
+#   bash scripts/run_v3.sh --small        # 小批量：每类 100 张 → data_v3_small/
+#   bash scripts/run_v3.sh                # 全量：每类 1400 张 → data_v3/
+#   bash scripts/run_v3.sh --task A       # 只跑一类（参数原样透传给 gen_v3.py）
+#   N=4 bash scripts/run_v3.sh --small    # 用 4 张卡
+#
+# 建议在 tmux 里跑，断线不掉：
+#   tmux new -s gen 'bash scripts/run_v3.sh --small; bash'
+
+set -u
+
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/lib_npu.sh
+. "$REPO_DIR/scripts/lib_npu.sh"
+# 服务器专属路径（不入库）：MODEL / LOG_DIR 等
+if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$REPO_DIR/scripts/env.local.sh"
+fi
+
+N="${N:-3}"
+MAX_ROUNDS="${MAX_ROUNDS:-8}"
+# 挑卡阈值：空闲卡 HBM 基线约 12.4~13 GB（驱动 + 常驻），2K 渲染峰值约 52 GB，
+# 所以只挡"明显有别人大任务"的卡（>14 GB）；worker 内部还有显存预检 + OOM 换卡兜底。
+SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-14000}"
+MODEL="${MODEL:-${MODEL_DIR:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}}"
+LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
+mkdir -p "$LOG_DIR"
+
+if [ ! -f "$MODEL/model_index.json" ]; then
+    echo "模型目录不对：$MODEL（需要 diffusers 目录格式，含 model_index.json）"
+    exit 1
+fi
+
+# ---- 解析计划（dry-run 不加载模型，秒回）----
+INFO=$(python "$REPO_DIR/scripts/gen_v3.py" --dry-run "$@") || {
+    echo "计划展开失败："; printf '%s\n' "$INFO"; exit 1; }
+EXPECTED=$(printf '%s\n' "$INFO" | grep '^EXPECTED=' | cut -d= -f2)
+OUT_DIR=$(printf '%s\n' "$INFO" | grep '^OUT_DIR=' | cut -d= -f2-)
+if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ]; then
+    echo "解析计划失败（EXPECTED/OUT_DIR 为空）"; exit 1
+fi
+echo "== 计划 $EXPECTED 张 → $OUT_DIR（目标 $N 张卡，挑卡阈值 ${SKIP_IF_USED_MB}MB）=="
+
+done_count() { find "$OUT_DIR" -name '*.png' 2>/dev/null | wc -l; }
+
+declare -A PID2CARD=()
+
+# 挑一张当前最空、且未被我们 worker 占用的卡；没有返回非零
+free_card() {
+    local exclude="|" c u best="" bestu=999999
+    for c in "${PID2CARD[@]}"; do exclude="$exclude$c|"; done
+    for c in 0 1 2 3 4 5 6 7; do
+        case "$exclude" in *"|$c|"*) continue ;; esac
+        u=$(hbm_used "$c"); [ -z "$u" ] && continue
+        if [ "$u" -lt "$bestu" ]; then bestu=$u; best=$c; fi
+    done
+    [ -n "$best" ] && [ "$bestu" -le "$SKIP_IF_USED_MB" ] && echo "$best"
+}
+
+launch() {
+    local card="$1" pid
+    # expandable_segments 减少碎片；worker 内部做显存预检与 OOM 自动 tiling / 换卡
+    ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
+        nohup python "$REPO_DIR/scripts/gen_v3.py" --dynamic \
+        --model "$MODEL" --device npu:0 "$@" \
+        >> "$LOG_DIR/v3_card$card.log" 2>&1 &
+    pid=$!
+    PID2CARD[$pid]=$card
+    echo "[$(date '+%T')] 卡$card worker 启动（pid $pid），日志 $LOG_DIR/v3_card$card.log"
+}
+
+round=0
+while true; do
+    ndone=$(done_count)
+    if [ "$ndone" -ge "$EXPECTED" ]; then break; fi
+
+    # 无存活 worker：开新一轮（清残余锁与失败标记，让上一轮崩掉的图重跑）
+    if [ "${#PID2CARD[@]}" -eq 0 ]; then
+        round=$((round + 1))
+        if [ "$round" -gt "$MAX_ROUNDS" ]; then
+            echo "已达最大轮数 $MAX_ROUNDS，仍有 $((EXPECTED - ndone)) 张未完成（见 *.fail 与日志），排查后重跑本命令即可。"
+            exit 1
+        fi
+        find "$OUT_DIR" \( -name '*.lck' -o -name '*.fail' \) -delete 2>/dev/null
+        while [ "${#PID2CARD[@]}" -lt "$N" ]; do
+            card=$(free_card) || break
+            launch "$card" "$@"
+        done
+        if [ "${#PID2CARD[@]}" -eq 0 ]; then
+            echo "[$(date '+%T')] 暂无空闲卡（>${SKIP_IF_USED_MB}MB 视为被占），60s 后重试"
+            sleep 60
+            continue
+        fi
+        echo "[$(date '+%T')] 第 $round 轮：${#PID2CARD[@]} 个 worker，已完成 $ndone/$EXPECTED"
+    fi
+
+    sleep 15
+
+    # 收割退出的 worker；有异常退出（含 42 换卡）就补到新卡
+    need_refill=0
+    if [ "${#PID2CARD[@]}" -gt 0 ]; then
+        for p in "${!PID2CARD[@]}"; do
+            if ! kill -0 "$p" 2>/dev/null; then
+                wait "$p"; rc=$?
+                echo "[$(date '+%T')] 卡${PID2CARD[$p]} worker 退出（pid $p，码 $rc），已完成 $(done_count)/$EXPECTED"
+                unset "PID2CARD[$p]"
+                [ "$rc" -ne 0 ] && need_refill=1
+            fi
+        done
+    fi
+    if [ "$need_refill" -eq 1 ] && [ "${#PID2CARD[@]}" -gt 0 ]; then
+        while [ "${#PID2CARD[@]}" -lt "$N" ]; do
+            [ "$(done_count)" -ge "$EXPECTED" ] && break
+            card=$(free_card) || break
+            launch "$card" "$@"
+        done
+    fi
+done
+
+echo "计划完成：$(done_count)/$EXPECTED。等剩余 worker 自行退出……"
+wait
+nf=$(find "$OUT_DIR" -name '*.fail' 2>/dev/null | wc -l)
+echo "产物：$OUT_DIR"
+if [ "$nf" -gt 0 ]; then
+    echo "注意：有 $nf 个失败标记（*.fail），查看日志确认原因后，删掉它们再跑本命令即可补图。"
+fi
