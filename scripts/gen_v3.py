@@ -214,7 +214,15 @@ def load_pipeline(model, device, vae_tiling, tile_size):
 
 
 def is_oom(exc):
-    return "outofmemory" in f"{type(exc).__name__} {exc}".lower().replace(" ", "")
+    """宽松匹配：昇腾 OOM 常见 'Out of memory' / 'HBM has not enough space' / 'failed to alloc'。
+
+    误判的代价只是开 tiling 重试一次；漏判的代价是绕过换卡逻辑、整批失败。
+    """
+    text = f"{type(exc).__name__} {exc}".lower()
+    return ("outofmemory" in text.replace(" ", "")
+            or "out of memory" in text
+            or ("hbm" in text and "not enough" in text)
+            or "failed to alloc" in text)
 
 
 def call_kwargs(pipe):
@@ -336,12 +344,13 @@ def main():
     extra = call_kwargs(pipe)
     tiling_on = bool(args.vae_tiling)
 
-    # 预检空闲显存：2K 直出峰值约 52GB，空闲不足时先开 tiling，避免第一张必 OOM 的双重代价
+    # 预检空闲显存：910B2 共 64GB，基线已用约 12.5GB → 干净卡空闲约 51.6GB，2K 直出实测可行。
+    # 阈值取 46GB：明显被别人占用的卡（已用 >18GB）才预开 tiling，干净卡保持直出（无接缝）。
     if not tiling_on:
         free_gb = free_hbm_gb(torch)
-        if free_gb is not None and free_gb < 53:
+        if free_gb is not None and free_gb < 46:
             tiling_on = enable_vae_tiling(pipe, args.tile_size)
-            print(f"空闲显存 {free_gb:.0f}GB < 53GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
+            print(f"空闲显存 {free_gb:.0f}GB < 46GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
 
     ok = fail = skip = 0
     oom_streak = 0

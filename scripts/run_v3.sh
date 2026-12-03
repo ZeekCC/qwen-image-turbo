@@ -125,23 +125,24 @@ while true; do
     ndone=$(done_count)
     if [ "$ndone" -ge "$EXPECTED" ]; then break; fi
 
-    # 无存活 worker：开新一轮（清残余锁与失败标记，让上一轮崩掉的图重跑）
+    # 无存活 worker：开新一轮（清残余锁/失败标记/临时残片，让上一轮崩掉的图重跑）。
+    # 只有真正发起了 worker 的轮才计数（round++）；"等空闲卡/等内存"的等待轮不烧 MAX_ROUNDS。
     if [ "${#PID2CARD[@]}" -eq 0 ]; then
-        round=$((round + 1))
-        if [ "$round" -gt "$MAX_ROUNDS" ]; then
+        if [ "$((round + 1))" -gt "$MAX_ROUNDS" ]; then
             echo "已达最大轮数 $MAX_ROUNDS，仍有 $((EXPECTED - ndone)) 张未完成（见 *.fail 与日志），排查后重跑本命令即可。"
             exit 1
         fi
-        find "$OUT_DIR" \( -name '*.lck' -o -name '*.fail' \) -delete 2>/dev/null
+        find "$OUT_DIR" \( -name '*.lck' -o -name '*.fail' -o -name '*.tmp' \) -delete 2>/dev/null
         while [ "${#PID2CARD[@]}" -lt "$N" ]; do
             card=$(free_card) || break
             launch "$card" "$@"
         done
         if [ "${#PID2CARD[@]}" -eq 0 ]; then
-            echo "[$(date '+%T')] 暂无空闲卡（>${SKIP_IF_USED_MB}MB 视为被占），60s 后重试"
+            echo "[$(date '+%T')] 暂无空闲卡（>${SKIP_IF_USED_MB}MB 视为被占）或宿主内存不足，60s 后重试（不计轮数）"
             sleep 60
             continue
         fi
+        round=$((round + 1))
         echo "[$(date '+%T')] 第 $round 轮：${#PID2CARD[@]} 个 worker，已完成 $ndone/$EXPECTED"
     fi
 
@@ -179,6 +180,7 @@ done
 
 echo "计划完成：$(done_count)/$EXPECTED。等剩余 worker 自行退出……"
 wait
+find "$OUT_DIR" -name '*.tmp' -delete 2>/dev/null   # 清理被 kill 的 worker 留下的半截临时文件
 nf=$(find "$OUT_DIR" -name '*.fail' 2>/dev/null | wc -l)
 echo "产物：$OUT_DIR"
 if [ "$nf" -gt 0 ]; then
