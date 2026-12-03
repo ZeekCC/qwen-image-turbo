@@ -42,18 +42,26 @@ LOG_DIR="${LOG_DIR:-$DATA_ROOT/logs}"
 # 所以加间隔错峰启动；宿主可用内存低于 RAM_MIN_GB 时先不启新 worker。
 LAUNCH_GAP="${LAUNCH_GAP:-45}"
 RAM_MIN_GB="${RAM_MIN_GB:-36}"
-PY_BIN="${PYTHON:-$(command -v python || true)}"
+PY_BIN="${PYTHON:-}"
+ENV_PREFIX="${ENV_PREFIX:-$DATA_ROOT/environments/qwen-npu}"
+# 解释器优先级：$PYTHON > env.local.sh 里的 ENV_PREFIX/bin/python > PATH 里的 python。
+# 走 ENV_PREFIX 是为了绕开 tmux 服务器在 (base) 环境下起、新会话继承旧 PATH 导致
+# ModuleNotFoundError: No module named 'torch' 的问题。
+if [ -z "$PY_BIN" ] && [ -n "${ENV_PREFIX:-}" ] && [ -x "$ENV_PREFIX/bin/python" ]; then
+    PY_BIN="$ENV_PREFIX/bin/python"
+fi
+[ -z "$PY_BIN" ] && PY_BIN="$(command -v python || true)"
 mkdir -p "$LOG_DIR"
 
 if [ -z "$PY_BIN" ]; then
     echo "找不到 python，请先激活 conda 环境"; exit 1
 fi
-# 关键前置检查：worker 用的是 nohup 里的 `python`，一旦不是 conda 环境就会
+# 关键前置检查：worker 用 nohup 启动，一旦解释器不在 conda 环境里就会
 # ModuleNotFoundError: No module named 'torch'，这里提前判掉，别等 8 轮空转。
 if ! "$PY_BIN" -c 'import torch, torch_npu' >/dev/null 2>&1; then
     echo "当前 python 没有 torch/torch_npu：$PY_BIN"
     echo "先激活环境再跑：conda activate $DATA_ROOT/environments/qwen-npu"
-    echo "或显式指定解释器：PYTHON=/path/to/python bash scripts/run_v3.sh --small"
+    echo "或在 env.local.sh 里写好 ENV_PREFIX，或显式指定：PYTHON=/path/to/python bash scripts/run_v3.sh --small"
     exit 1
 fi
 if [ ! -f "$MODEL/model_index.json" ]; then
@@ -99,6 +107,8 @@ free_card() {
 launch() {
     local card="$1" pid
     shift                      # 去掉卡号，剩下的才是给 gen_v3.py 的参数
+    echo -e "\n===== $(date '+%F %T') 启动 worker：卡$card，python=$PY_BIN，参数=$* =====" \
+        >> "$LOG_DIR/v3_card$card.log"   # 分隔线：日志是追加的，便于区分历次运行
     # expandable_segments 减少碎片；worker 内部做显存预检与 OOM 自动 tiling / 换卡
     ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
         nohup "$PY_BIN" "$REPO_DIR/scripts/gen_v3.py" --dynamic \
