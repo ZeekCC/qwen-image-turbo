@@ -29,7 +29,7 @@ fi
 
 N="${N:-2}"
 CARDS="${CARDS:-auto}"
-SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-20000}"
+SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-8000}"
 MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
 # 全量写 dataset_v3；--small / --mini / --count 由 gen_images.py 自动改写到 <OUT_DIR>_smoke /
 # _mini / _n{N}，避免小批量的 id 与全量前若干个 id 混写。

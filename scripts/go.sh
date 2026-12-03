@@ -27,8 +27,9 @@ OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v3}"
 SESSION="${SESSION:-gaoang_gen}"
 SOCKET="${SOCKET:-gaoang}"
 RUNNER="$LOG_DIR/_go_runner.sh"
-# 挑卡阈值：910B2 每卡 64GB，集群基线占用约 13GB，默认 8GB 会把所有卡都挡掉。
-SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-20000}"
+# 挑卡阈值：2K 渲染峰值约 52 GB，卡上已有别人占用就会 OOM。
+# 空闲卡基线占用约 3.4 GB，所以默认 8000 MB：挡住有邻居的卡；如果全被挡掉，说明确实没卡可用。
+SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-8000}"
 N="${N:-2}"
 CARDS="${CARDS:-auto}"
 

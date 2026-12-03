@@ -287,6 +287,25 @@ def call_kwargs(pipe, args):
     return extra
 
 
+def enable_vae_tiling(pipe, tile_size=1024):
+    """按需打开 VAE tiling。2K 解码一次要吃 5~6 GB 连续显存，卡上有别人占用时会 OOM。"""
+    vae = getattr(pipe, "vae", None)
+    if vae is None:
+        return False
+    try:
+        vae.enable_tiling(tile_sample_min_size=tile_size)
+        print(f"已开启 VAE tiling（tile={tile_size}）")
+        return True
+    except Exception as exc:
+        print(f"VAE tiling 开启失败：{exc}")
+        return False
+
+
+def is_oom(exc):
+    text = f"{type(exc).__name__} {exc}".lower().replace(" ", "")
+    return "outofmemory" in text or "outofmemoryerror" in text
+
+
 def generate(pipe, torch, item, args, render_size):
     generator = torch.Generator(device="cpu").manual_seed(item["seed"])
     out = pipe(
@@ -523,6 +542,7 @@ def main():
                                 args.vae_tiling, args.tile_size, args.offload)
 
     ok = fail = 0
+    tiling_on = bool(args.vae_tiling)
     started_all = time.time()
     for idx, item in enumerate(plan, 1):
         if item["id"] in done:
@@ -536,7 +556,20 @@ def main():
 
         t0 = time.time()
         try:
-            image = generate(pipe, torch, item, args, render_size)
+            try:
+                image = generate(pipe, torch, item, args, render_size)
+            except Exception as exc:
+                # 卡上有别人占用时，2K 的 VAE 解码会要 5~6 GB 连续显存而 OOM。
+                # 自动开 VAE tiling 后立刻重试同一张，不让整片全废。
+                if not is_oom(exc) or tiling_on:
+                    raise
+                try:
+                    torch.npu.empty_cache()
+                except Exception:
+                    pass
+                print(f'  [{item["id"]}] 显存不足，开启 VAE tiling 后重试（接缝风险，质检时留意）', flush=True)
+                tiling_on = enable_vae_tiling(pipe, args.tile_size or 1024)
+                image = generate(pipe, torch, item, args, render_size)
             if args.keep_source:
                 src_dir = dest_dir / "_source"
                 src_dir.mkdir(parents=True, exist_ok=True)
@@ -564,6 +597,7 @@ def main():
             "width": export_size[0] if export_size else render_size[0],
             "height": export_size[1] if export_size else render_size[1],
             "steps": args.steps, "cfg": args.cfg if args.cfg is not None else 1,
+            "vae_tiling": tiling_on,
             "model": "Qwen-Image-2.1-Turbo", "dtype": args.dtype, "device": args.device,
             "image": str(dest.relative_to(out_root)).replace("\\", "/"),
             "elapsed_s": elapsed, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
