@@ -35,8 +35,9 @@ MAX_ROUNDS="${MAX_ROUNDS:-8}"
 # 挑卡阈值：空闲卡 HBM 基线约 12.4~13 GB（驱动 + 常驻），2K 渲染峰值约 52 GB，
 # 所以只挡"明显有别人大任务"的卡（>14 GB）；worker 内部还有显存预检 + OOM 换卡兜底。
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-14000}"
-MODEL="${MODEL:-${MODEL_DIR:-$HOME/gaoang/models/Qwen-Image-2.1-Turbo}}"
-LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
+DATA_ROOT="${DATA_ROOT:-/data_1/shixi/shixi_gaoang}"
+MODEL="${MODEL:-${MODEL_DIR:-$DATA_ROOT/models/Qwen-Image-2.1-Turbo}}"
+LOG_DIR="${LOG_DIR:-$DATA_ROOT/logs}"
 mkdir -p "$LOG_DIR"
 
 if [ ! -f "$MODEL/model_index.json" ]; then

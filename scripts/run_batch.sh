@@ -32,11 +32,11 @@ CARDS="${CARDS:-auto}"
 # 挑卡阈值：这台机器空闲卡的 HBM 基线占用约 12.4~13 GB（驱动 + 常驻），
 # 2K 渲染峰值约 52 GB，所以只挡"明显有别人大任务"的卡（>14 GB）。
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-14000}"
-MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
+MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}/models/Qwen-Image-2.1-Turbo}}"
 # 全量写 dataset_v3；--small / --mini / --count 由 gen_images.py 自动改写到 <OUT_DIR>_smoke /
 # _mini / _n{N}，避免小批量的 id 与全量前若干个 id 混写。
-OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v3}"
-LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
+OUT_DIR="${OUT_DIR:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}/outputs/dataset_v3}"
+LOG_DIR="${LOG_DIR:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}/logs}"
 mkdir -p "$LOG_DIR"
 
 if [ "$CARDS" = "auto" ]; then

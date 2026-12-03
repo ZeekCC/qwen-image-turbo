@@ -21,9 +21,9 @@ if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
     # shellcheck disable=SC1091
     . "$REPO_DIR/scripts/env.local.sh"
 fi
-LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
-MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
-OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v3}"
+LOG_DIR="${LOG_DIR:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}/logs}"
+MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}/models/Qwen-Image-2.1-Turbo}}"
+OUT_DIR="${OUT_DIR:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}/outputs/dataset_v3}"
 SESSION="${SESSION:-gaoang_gen}"
 SOCKET="${SOCKET:-gaoang}"
 RUNNER="$LOG_DIR/_go_runner.sh"

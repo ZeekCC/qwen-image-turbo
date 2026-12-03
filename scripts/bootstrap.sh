@@ -18,7 +18,7 @@ if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
     . "$REPO_DIR/scripts/env.local.sh"
 fi
 
-ROOT="${ROOT:-${DATA_ROOT:-$HOME/gaoang}}"
+ROOT="${ROOT:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}}"
 ENV_PREFIX="${ENV_PREFIX:-$ROOT/environments/qwen-npu}"
 MODEL_DIR="${MODEL_DIR:-$ROOT/models/Qwen-Image-2.1-Turbo}"
 MODEL_ID="${MODEL_ID:-Qwen/Qwen-Image-2.1-Turbo}"

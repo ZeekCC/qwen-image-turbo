@@ -38,10 +38,15 @@ def load_env_local():
     return resolved
 
 
+def data_root():
+    """服务器个人数据盘根目录（真实路径，勿改回 home；根分区只剩 7G）。"""
+    return os.environ.get("DATA_ROOT") or "/data_1/shixi/shixi_gaoang"
+
+
 def default_model():
     return os.environ.get("MODEL") or os.environ.get("MODEL_DIR") \
-        or str(Path.home() / "gaoang" / "models" / "Qwen-Image-2.1-Turbo")
+        or data_root() + "/models/Qwen-Image-2.1-Turbo"
 
 
 def default_out():
-    return os.environ.get("OUT_DIR") or str(Path.home() / "gaoang" / "outputs" / "dataset_v3")
+    return os.environ.get("OUT_DIR") or data_root() + "/outputs/dataset_v3"

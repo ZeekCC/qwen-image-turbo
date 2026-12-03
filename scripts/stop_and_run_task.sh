@@ -27,7 +27,7 @@ case "$TASK" in
     *) echo "用法：bash scripts/stop_and_run_task.sh [A|B|C]"; exit 1 ;;
 esac
 
-OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v3}"
+OUT_DIR="${OUT_DIR:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}/outputs/dataset_v3}"
 PATTERN="$REPO_DIR/scripts/gen_images.py"
 
 echo "== 1. 当前出图进程 =="
@@ -95,7 +95,7 @@ SESSION="${SESSION:-gaoang_${TASK}}"
 
 echo "== 5. 只跑任务 $TASK =="
 echo "  会话：$SESSION（离开用 Ctrl-b d，关窗口不影响）"
-echo "  进度：tail -f ${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}/gen_*.log"
+echo "  进度：tail -f ${LOG_DIR:-${DATA_ROOT:-/data_1/shixi/shixi_gaoang}/logs}/gen_*.log"
 echo "  回来：tmux -L gaoang attach -t $SESSION"
 echo
 echo "全部跑完之后，再执行一次 bash scripts/go.sh 即把 A/B 补上（C 会自动跳过）。"

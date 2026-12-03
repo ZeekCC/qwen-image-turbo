@@ -41,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from env_local import default_model, load_env_local  # noqa: E402
+from env_local import data_root, default_model, load_env_local  # noqa: E402
 from prompts import prompt_data_v3 as PD  # noqa: E402
 
 load_env_local()
@@ -265,8 +265,9 @@ def main():
     ap = argparse.ArgumentParser(description="data_v3 批量出图（Qwen-Image-2.1-Turbo）")
     ap.add_argument("--model", default=default_model())
     ap.add_argument("--out", default=None,
-                    help="默认 ~/gaoang/outputs/data_v3；--small 自动用 data_v3_small，"
-                         "--count 非 1400 自动用 data_v3_nN（不读 OUT_DIR 环境变量，避免与旧版本混写）")
+                    help="默认 /data_1/shixi/shixi_gaoang/outputs/data_v3（可用 DATA_ROOT 环境变量改根目录）；"
+                         "--small 自动用 data_v3_small，--count 非 1400 自动用 data_v3_nN"
+                         "（不读 OUT_DIR 环境变量，避免与旧版本混写）")
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--task", choices=PD.TASKS)
     ap.add_argument("--count", type=int, default=PD.PER_CLASS_FULL, help="每类张数，默认 1400")
@@ -295,7 +296,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        out_root = Path.home() / "gaoang" / "outputs" / "data_v3"
+        out_root = Path(data_root()) / "outputs" / "data_v3"
         if args.small:
             out_root = out_root.with_name("data_v3_small")
         elif per_class != PD.PER_CLASS_FULL:
