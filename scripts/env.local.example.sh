@@ -14,5 +14,7 @@ export MODEL_DIR=$DATA_ROOT/models/Qwen-Image-2.1-Turbo
 export MODEL=$MODEL_DIR
 
 # 出图与日志
+# 注意：OUT_DIR 只给旧链路（gen_images.py / run_batch.sh）用，指向 dataset_v3 —— 那是上一版提示词的成品目录。
+# 新版 v3 链路（gen_v3.py / run_v3.sh）不读 OUT_DIR，固定写 $DATA_ROOT/outputs/data_v3，不会碰 dataset_v3。
 export OUT_DIR=$DATA_ROOT/outputs/dataset_v3
 export LOG_DIR=$DATA_ROOT/logs

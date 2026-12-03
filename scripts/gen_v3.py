@@ -261,6 +261,19 @@ def export_image(image):
 
 # ---------------------------------------------------------------- 主流程
 
+def guard_out_dir(path):
+    """dataset_v3 是上一版提示词跑出来的成品目录，已有数据，禁止本脚本写入。
+
+    两道判据：目录名以 dataset_ 开头；或目录里有旧链路的 metadata_shard*.jsonl。
+    """
+    if path.name.startswith("dataset_"):
+        sys.exit(f"拒绝写入 {path}：dataset_* 是旧版提示词的数据集，本脚本只写 data_v3*。"
+                 f"去掉 --out 用默认目录，或换一个 data_v3 开头的目录名。")
+    if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
+        sys.exit(f"拒绝写入 {path}：目录里有旧版 metadata_shard*.jsonl，属于上一版数据集。"
+                 f"去掉 --out 用默认目录，或换一个 data_v3 开头的目录名。")
+
+
 def main():
     ap = argparse.ArgumentParser(description="data_v3 批量出图（Qwen-Image-2.1-Turbo）")
     ap.add_argument("--model", default=default_model())
@@ -301,6 +314,7 @@ def main():
             out_root = out_root.with_name("data_v3_small")
         elif per_class != PD.PER_CLASS_FULL:
             out_root = out_root.with_name(f"data_v3_n{per_class}")
+    guard_out_dir(out_root)
 
     if args.dry_run:
         report(plan)
