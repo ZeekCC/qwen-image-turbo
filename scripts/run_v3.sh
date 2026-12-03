@@ -73,6 +73,7 @@ free_card() {
 
 launch() {
     local card="$1" pid
+    shift                      # 去掉卡号，剩下的才是给 gen_v3.py 的参数
     # expandable_segments 减少碎片；worker 内部做显存预检与 OOM 自动 tiling / 换卡
     ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
         nohup python "$REPO_DIR/scripts/gen_v3.py" --dynamic \
@@ -112,15 +113,24 @@ while true; do
 
     # 收割退出的 worker；有异常退出（含 42 换卡）就补到新卡
     need_refill=0
+    soft_fail=0
     if [ "${#PID2CARD[@]}" -gt 0 ]; then
         for p in "${!PID2CARD[@]}"; do
             if ! kill -0 "$p" 2>/dev/null; then
                 wait "$p"; rc=$?
                 echo "[$(date '+%T')] 卡${PID2CARD[$p]} worker 退出（pid $p，码 $rc），已完成 $(done_count)/$EXPECTED"
                 unset "PID2CARD[$p]"
-                [ "$rc" -ne 0 ] && need_refill=1
+                if [ "$rc" -ne 0 ]; then
+                    need_refill=1
+                    # 42 是连续 OOM，应立刻换卡；其他非零多是配置/参数错误，退避一下避免刷日志
+                    [ "$rc" -ne 42 ] && soft_fail=1
+                fi
             fi
         done
+    fi
+    if [ "$soft_fail" -eq 1 ]; then
+        echo "[$(date '+%T')] 检测到非 OOM 异常退出，30s 后补位；先看日志：tail -n 40 $LOG_DIR/v3_card*.log"
+        sleep 30
     fi
     if [ "$need_refill" -eq 1 ] && [ "${#PID2CARD[@]}" -gt 0 ]; then
         while [ "${#PID2CARD[@]}" -lt "$N" ]; do
