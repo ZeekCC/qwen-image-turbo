@@ -343,6 +343,8 @@ def main():
                 print(items[0]["prompt"])
         print(f"\n计划合计 {len(plan)} 张")  # run_v3.sh 解析
         print(f"EXPECTED={len(plan)}")
+        for t in PD.TASKS:
+            print(f"EXPECTED_{t}={sum(1 for item in plan if item['task'] == t)}")
         print(f"OUT_DIR={out_root}")
         return
 

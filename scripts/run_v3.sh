@@ -76,12 +76,32 @@ INFO=$("$PY_BIN" "$REPO_DIR/scripts/gen_v3.py" --dry-run "$@") || {
     echo "计划展开失败："; printf '%s\n' "$INFO"; exit 1; }
 EXPECTED=$(printf '%s\n' "$INFO" | grep '^EXPECTED=' | cut -d= -f2)
 OUT_DIR=$(printf '%s\n' "$INFO" | grep '^OUT_DIR=' | cut -d= -f2-)
-if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ]; then
-    echo "解析计划失败（EXPECTED/OUT_DIR 为空）"; exit 1
+EXPECTED_A=$(printf '%s\n' "$INFO" | grep '^EXPECTED_A=' | cut -d= -f2)
+EXPECTED_B=$(printf '%s\n' "$INFO" | grep '^EXPECTED_B=' | cut -d= -f2)
+EXPECTED_C=$(printf '%s\n' "$INFO" | grep '^EXPECTED_C=' | cut -d= -f2)
+if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ -z "$EXPECTED_A" ] || \
+   [ -z "$EXPECTED_B" ] || [ -z "$EXPECTED_C" ]; then
+    echo "解析计划失败（EXPECTED/OUT_DIR/EXPECTED_A|B|C 为空）"; exit 1
 fi
 echo "== 计划 $EXPECTED 张 → $OUT_DIR（目标 $N 张卡，挑卡阈值 ${SKIP_IF_USED_MB}MB）=="
 
-done_count() { find "$OUT_DIR" -name '*.png' 2>/dev/null | wc -l; }
+# Check the exact sequential IDs in this plan. Unrelated PNGs cannot make an
+# incomplete plan look complete, including when --task or --limit is used.
+done_count() {
+    local total=0 t expected id padded
+    for t in A B C; do
+        case "$t" in
+            A) expected="$EXPECTED_A" ;;
+            B) expected="$EXPECTED_B" ;;
+            C) expected="$EXPECTED_C" ;;
+        esac
+        for ((id=1; id<=expected; id++)); do
+            printf -v padded '%04d' "$id"
+            [ -f "$OUT_DIR/$t/${t}_${padded}.png" ] && total=$((total + 1))
+        done
+    done
+    echo "$total"
+}
 
 declare -A PID2CARD=()
 

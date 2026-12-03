@@ -46,7 +46,3 @@ def data_root():
 def default_model():
     return os.environ.get("MODEL") or os.environ.get("MODEL_DIR") \
         or data_root() + "/models/Qwen-Image-2.1-Turbo"
-
-
-def default_out():
-    return os.environ.get("OUT_DIR") or data_root() + "/outputs/dataset_v3"

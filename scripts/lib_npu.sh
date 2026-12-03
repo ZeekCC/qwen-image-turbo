@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 公共函数：读 NPU 占用、动态挑卡。被 run_batch.sh 与 go.sh source。
+# 公共函数：读 NPU 占用、动态挑卡。被 run_v3.sh 使用。
 
 # 取某张卡的 HBM 已用量（MB）。优先读内存子表，读不到再退回主表解析。
 # 注意：主表芯片行第一列是 chip id（恒为 0），NPU id 只在上一行名称行，

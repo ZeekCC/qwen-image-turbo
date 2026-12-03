@@ -175,12 +175,12 @@ fi
 
 cat <<EOF
 
-环境就绪。下一步先验证一张：
+环境就绪。先查看当前提示词计划（不加载模型）：
 
   conda activate $ENV_PREFIX
-  python scripts/verify_one.py --model $MODEL_DIR
+  python scripts/gen_v3.py --dry-run
 
-跑通后一键批量：
+确认后启动全量生成：
 
-  bash scripts/go.sh --limit 5
+  N=3 bash scripts/run_v3.sh
 EOF
