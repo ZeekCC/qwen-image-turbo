@@ -38,15 +38,32 @@ SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-14000}"
 DATA_ROOT="${DATA_ROOT:-/data_1/shixi/shixi_gaoang}"
 MODEL="${MODEL:-${MODEL_DIR:-$DATA_ROOT/models/Qwen-Image-2.1-Turbo}}"
 LOG_DIR="${LOG_DIR:-$DATA_ROOT/logs}"
+# 每个 worker 各自往宿主内存里装一份权重（约 30 GB），3 个同时加载容易把宿主内存打满被 OOM 杀掉，
+# 所以加间隔错峰启动；宿主可用内存低于 RAM_MIN_GB 时先不启新 worker。
+LAUNCH_GAP="${LAUNCH_GAP:-45}"
+RAM_MIN_GB="${RAM_MIN_GB:-36}"
+PY_BIN="${PYTHON:-$(command -v python || true)}"
 mkdir -p "$LOG_DIR"
 
+if [ -z "$PY_BIN" ]; then
+    echo "找不到 python，请先激活 conda 环境"; exit 1
+fi
+# 关键前置检查：worker 用的是 nohup 里的 `python`，一旦不是 conda 环境就会
+# ModuleNotFoundError: No module named 'torch'，这里提前判掉，别等 8 轮空转。
+if ! "$PY_BIN" -c 'import torch, torch_npu' >/dev/null 2>&1; then
+    echo "当前 python 没有 torch/torch_npu：$PY_BIN"
+    echo "先激活环境再跑：conda activate $DATA_ROOT/environments/qwen-npu"
+    echo "或显式指定解释器：PYTHON=/path/to/python bash scripts/run_v3.sh --small"
+    exit 1
+fi
 if [ ! -f "$MODEL/model_index.json" ]; then
     echo "模型目录不对：$MODEL（需要 diffusers 目录格式，含 model_index.json）"
     exit 1
 fi
+echo "python: $PY_BIN"
 
 # ---- 解析计划（dry-run 不加载模型，秒回）----
-INFO=$(python "$REPO_DIR/scripts/gen_v3.py" --dry-run "$@") || {
+INFO=$("$PY_BIN" "$REPO_DIR/scripts/gen_v3.py" --dry-run "$@") || {
     echo "计划展开失败："; printf '%s\n' "$INFO"; exit 1; }
 EXPECTED=$(printf '%s\n' "$INFO" | grep '^EXPECTED=' | cut -d= -f2)
 OUT_DIR=$(printf '%s\n' "$INFO" | grep '^OUT_DIR=' | cut -d= -f2-)
@@ -59,9 +76,17 @@ done_count() { find "$OUT_DIR" -name '*.png' 2>/dev/null | wc -l; }
 
 declare -A PID2CARD=()
 
+# 宿主可用内存（GB），读不到返回空
+host_free_gb() { awk '/^MemAvailable:/{printf "%d", $2/1048576; exit}' /proc/meminfo 2>/dev/null; }
+
 # 挑一张当前最空、且未被我们 worker 占用的卡；没有返回非零
 free_card() {
-    local exclude="|" c u best="" bestu=999999
+    local exclude="|" c u best="" bestu=999999 ram
+    ram=$(host_free_gb)
+    if [ -n "$ram" ] && [ "$ram" -lt "$RAM_MIN_GB" ]; then
+        echo "[$(date '+%T')] 宿主可用内存 ${ram}GB < ${RAM_MIN_GB}GB，暂不启新 worker" >&2
+        return 1
+    fi
     for c in "${PID2CARD[@]}"; do exclude="$exclude$c|"; done
     for c in 0 1 2 3 4 5 6 7; do
         case "$exclude" in *"|$c|"*) continue ;; esac
@@ -76,12 +101,13 @@ launch() {
     shift                      # 去掉卡号，剩下的才是给 gen_v3.py 的参数
     # expandable_segments 减少碎片；worker 内部做显存预检与 OOM 自动 tiling / 换卡
     ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
-        nohup python "$REPO_DIR/scripts/gen_v3.py" --dynamic \
+        nohup "$PY_BIN" "$REPO_DIR/scripts/gen_v3.py" --dynamic \
         --model "$MODEL" --device npu:0 "$@" \
         >> "$LOG_DIR/v3_card$card.log" 2>&1 &
     pid=$!
     PID2CARD[$pid]=$card
     echo "[$(date '+%T')] 卡$card worker 启动（pid $pid），日志 $LOG_DIR/v3_card$card.log"
+    sleep "$LAUNCH_GAP"   # 错峰：避免多个 worker 同时把权重装进宿主内存
 }
 
 round=0
