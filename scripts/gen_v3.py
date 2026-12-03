@@ -368,6 +368,7 @@ def main():
                 continue
 
         t0 = time.time()
+        tmp = dest.with_name(dest.name + ".tmp")
         try:
             try:
                 image = generate(pipe, torch, item, extra)
@@ -382,12 +383,15 @@ def main():
                 print(f'  [{item["id"]}] 显存不足，开启 VAE tiling 后重试（质检留意网格接缝）', flush=True)
                 tiling_on = enable_vae_tiling(pipe, args.tile_size)
                 image = generate(pipe, torch, item, extra)
-            tmp = dest.with_name(dest.name + ".tmp")
-            export_image(image).save(tmp)
+            export_image(image).save(tmp, format="PNG")  # 扩展名不是 .png，必须显式指定格式
             os.replace(tmp, dest)  # 原子落盘，杜绝半写 PNG
             oom_streak = 0
         except Exception as exc:
             fail += 1
+            try:
+                tmp.unlink()  # 清掉可能残留的半截临时文件
+            except OSError:
+                pass
             if lock is not None:
                 dest.with_suffix(".fail").write_text(f"{type(exc).__name__}: {exc}", encoding="utf-8")
             print(f'  [{item["id"]}] 失败：{type(exc).__name__}: {exc}', flush=True)
