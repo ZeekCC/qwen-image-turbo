@@ -29,7 +29,9 @@ fi
 
 N="${N:-2}"
 CARDS="${CARDS:-auto}"
-SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-8000}"
+# 挑卡阈值：这台机器空闲卡的 HBM 基线占用约 12.4~13 GB（驱动 + 常驻），
+# 2K 渲染峰值约 52 GB，所以只挡"明显有别人大任务"的卡（>14 GB）。
+SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-14000}"
 MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
 # 全量写 dataset_v3；--small / --mini / --count 由 gen_images.py 自动改写到 <OUT_DIR>_smoke /
 # _mini / _n{N}，避免小批量的 id 与全量前若干个 id 混写。
@@ -47,13 +49,33 @@ fi
 CARDS=$(echo "$CARDS" | xargs)
 NUM=$(echo "$CARDS" | wc -w)
 if [ "$NUM" -eq 0 ]; then
-    echo "没有可用卡（已用都超过 ${SKIP_IF_USED_MB}MB）。稍后再试，或放宽 SKIP_IF_USED_MB。"
+    echo "没有可用卡（已用都超过 ${SKIP_IF_USED_MB}MB）。稍后再试，或指定 CARDS=\"6 7\"、或放宽 SKIP_IF_USED_MB。"
     exit 1
 fi
 
+# 2K 直出的峰值约 52 GB；卡上剩余不足 53 GB 时，VAE 解码那一下（要 5~6 GB 连续显存）必 OOM。
+# 这里自动补 --vae-tiling，并把 tile 放大到 1024 以减少接缝；元数据会记 vae_tiling=true，便于质检抽查。
+EXTRA_ARGS=""
+NEED_FREE_MB="${NEED_FREE_MB:-53000}"
+TIGHT=""
+for card in $CARDS; do
+    used=$(hbm_used "$card")
+    [ -z "$used" ] && continue
+    [ $((65536 - used)) -lt "$NEED_FREE_MB" ] && TIGHT="$TIGHT $card"
+done
+case " $* " in
+    *" --vae-tiling "*|*" --offload "*) : ;;
+    *)
+        if [ -n "$TIGHT" ]; then
+            EXTRA_ARGS="--vae-tiling --tile-size ${TILE_SIZE:-1024}"
+            echo "注意：卡${TIGHT} 剩余 HBM 不足以直出 2K（峰值约 52GB），自动追加 $EXTRA_ARGS"
+        fi
+        ;;
+esac
+
 echo "== 本次占用 $NUM 张：$CARDS =="
 echo "输出：$OUT_DIR"
-echo "参数：$*"
+echo "参数：$* $EXTRA_ARGS"
 echo
 
 idx=0
@@ -63,7 +85,7 @@ for card in $CARDS; do
         nohup python "$REPO_DIR/scripts/gen_images.py" \
         --model "$MODEL" --device npu:0 \
         --num-shards "$NUM" --shard "$idx" \
-        --out "$OUT_DIR" "$@" \
+        --out "$OUT_DIR" "$@" $EXTRA_ARGS \
         > "$LOG_DIR/gen_$card.log" 2>&1 &
     PIDS="$PIDS $!"
     echo "  [卡$card] 分片 $idx/$NUM 已提交，日志 logs/gen_$card.log"

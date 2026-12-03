@@ -27,9 +27,9 @@ OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v3}"
 SESSION="${SESSION:-gaoang_gen}"
 SOCKET="${SOCKET:-gaoang}"
 RUNNER="$LOG_DIR/_go_runner.sh"
-# 挑卡阈值：2K 渲染峰值约 52 GB，卡上已有别人占用就会 OOM。
-# 空闲卡基线占用约 3.4 GB，所以默认 8000 MB：挡住有邻居的卡；如果全被挡掉，说明确实没卡可用。
-SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-8000}"
+# 挑卡阈值：空闲卡 HBM 基线约 12.4~13 GB（驱动 + 常驻），2K 渲染峰值约 52 GB，
+# 所以只挡"明显有别人大任务"的卡（>14 GB）；剩余不足 53 GB 时 run_batch 会自动加 --vae-tiling。
+SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-14000}"
 N="${N:-2}"
 CARDS="${CARDS:-auto}"
 
