@@ -51,6 +51,7 @@ OFFICIAL_SIZES = {
 }
 DEFAULT_RENDER = "16:9"
 DEFAULT_EXPORT = "1920x1080"
+MINI_PER_CLASS = 110  # 小批量验收：每类 110 张，三类 330 张
 
 
 # ---------------------------------------------------------------- 计划展开
@@ -432,7 +433,8 @@ def main():
     ap.add_argument("--keep-source", action="store_true", help="额外保留 2K 原图到 <task>/_source/")
     ap.add_argument("--task", choices=SK.TASKS)
     ap.add_argument("--count", type=int, default=SK.PER_CLASS_DEFAULT, help="每类张数，默认 1500")
-    ap.add_argument("--small", action="store_true", help="小批量预览：每类 20 张")
+    ap.add_argument("--small", action="store_true", help="小批量预览：每类 20 张（写到 <OUT_DIR>_smoke）")
+    ap.add_argument("--mini", action="store_true", help=f"小批量验收：每类 {MINI_PER_CLASS} 张（写到 <OUT_DIR>_mini）")
     ap.add_argument("--limit", type=int, default=0, help="只跑计划里的前 N 张（分片前）")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--num-shards", type=int, default=1)
@@ -463,7 +465,7 @@ def main():
         if value % 32 != 0:
             sys.exit(f"{name}={value} 不是 32 的倍数；VAE 16 倍下采样 + 2×2 patch，宽高须为 32 的倍数")
 
-    per_class = 20 if args.small else args.count
+    per_class = MINI_PER_CLASS if args.mini else (20 if args.small else args.count)
     plan = build_plan(args.task, per_class, args.seed_salt)
     if args.limit:
         plan = plan[:args.limit]
@@ -471,6 +473,14 @@ def main():
         plan = [item for i, item in enumerate(plan) if i % args.num_shards == args.shard]
 
     out_root = Path(args.out).expanduser()
+    # 小批量（每类 != 1500）的 id 与全量前若干个 id 提示词不同，写同一目录会让全量续跑
+    # 按 id 跳过这些图，造成图文不对应。没显式指定 --out 时自动换到带后缀的目录。
+    if per_class != SK.PER_CLASS_DEFAULT:
+        base = Path(default_out()).expanduser()
+        if out_root.resolve() == base.resolve():
+            tag = "smoke" if args.small else ("mini" if args.mini else f"n{per_class}")
+            out_root = base.parent / f"{base.name}_{tag}"
+            print(f"小批量（每类 {per_class} 张）：输出改到 {out_root}")
     out_root.mkdir(parents=True, exist_ok=True)
 
     if args.dry_run:

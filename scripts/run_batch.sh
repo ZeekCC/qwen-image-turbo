@@ -3,8 +3,9 @@
 #
 # 用法：
 #   bash scripts/run_batch.sh                 # A/B/C 全量 4500 张（每类 1500）
-#   bash scripts/run_batch.sh --small         # 小批量预览：每类 20 张（自动写到 <OUT_DIR>_smoke，不污染全量）
-#   bash scripts/run_batch.sh --count 100     # 每类 100 张
+#   bash scripts/run_batch.sh --mini          # 小批量验收：每类 110 张（写到 <OUT_DIR>_mini）
+#   bash scripts/run_batch.sh --small         # 小批量预览：每类 20 张（写到 <OUT_DIR>_smoke）
+#   bash scripts/run_batch.sh --count 100     # 每类 100 张（写到 <OUT_DIR>_n100）
 #   bash scripts/run_batch.sh --task A        # 只跑任务 A
 #   bash scripts/run_batch.sh --keep-source   # 额外保留 2K 原图（默认只留 1080p 交付图）
 #   bash scripts/run_batch.sh --seed-salt 2   # 换种子补图（质检淘汰后用）
@@ -30,20 +31,11 @@ N="${N:-2}"
 CARDS="${CARDS:-auto}"
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-20000}"
 MODEL="${MODEL:-${MODEL_DIR:-${DATA_ROOT:-$HOME/gaoang}/models/Qwen-Image-2.1-Turbo}}"
-OUT_DIR_EXPLICIT="${OUT_DIR:-}"
+# 全量写 dataset_v3；--small / --mini / --count 由 gen_images.py 自动改写到 <OUT_DIR>_smoke /
+# _mini / _n{N}，避免小批量的 id 与全量前若干个 id 混写。
 OUT_DIR="${OUT_DIR:-${DATA_ROOT:-$HOME/gaoang}/outputs/dataset_v3}"
 LOG_DIR="${LOG_DIR:-${DATA_ROOT:-$HOME/gaoang}/logs}"
 mkdir -p "$LOG_DIR"
-
-# --small 预览用独立目录：预览的 20 张每类与全量的前 20 个 id 提示词不同，
-# 写进同一个目录会让全量续跑按 id 跳过预览图，造成图文不对应。显式给了 OUT_DIR 则不动。
-IS_SMALL=0
-for _a in "$@"; do
-    [ "$_a" = "--small" ] && IS_SMALL=1
-done
-if [ "$IS_SMALL" = "1" ] && [ -z "$OUT_DIR_EXPLICIT" ]; then
-    OUT_DIR="${OUT_DIR%/}_smoke"
-fi
 
 if [ "$CARDS" = "auto" ]; then
     echo "== 当前卡占用 =="
@@ -86,8 +78,18 @@ if [ "${WAIT:-0}" = "1" ]; then
     echo "等待所有分片结束（Ctrl-b d 可离开，任务继续跑）…"
     for pid in $PIDS; do wait "$pid"; done
     echo "全部分片结束。"
-    if ls "$OUT_DIR"/metadata_shard*.jsonl >/dev/null 2>&1; then
-        ( cd "$OUT_DIR" && cat metadata_shard*.jsonl > metadata.jsonl )
-        python "$REPO_DIR/scripts/gen_images.py" --audit "$OUT_DIR"/metadata_shard*.jsonl
+    # 小批量（--small / --mini / --count）由 gen_images.py 自动写到 <OUT_DIR>_smoke / _mini / _nN，
+    # 这里按实际落盘目录找元数据。
+    MERGED=""
+    for d in "$OUT_DIR" "$OUT_DIR"_*; do
+        [ -d "$d" ] || continue
+        if ls "$d"/metadata_shard*.jsonl >/dev/null 2>&1; then
+            MERGED="$d"
+        fi
+    done
+    if [ -n "$MERGED" ]; then
+        echo "产物目录：$MERGED"
+        ( cd "$MERGED" && cat metadata_shard*.jsonl > metadata.jsonl )
+        python "$REPO_DIR/scripts/gen_images.py" --audit "$MERGED"/metadata_shard*.jsonl
     fi
 fi

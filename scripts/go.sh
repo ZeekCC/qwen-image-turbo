@@ -4,8 +4,9 @@
 #
 # 用法：
 #   bash scripts/go.sh                  # A/B/C 全量 4500 张（每类 1500）
-#   bash scripts/go.sh --small          # 小批量预览：每类 20 张（自动写到 <OUT_DIR>_smoke）
-#   bash scripts/go.sh --count 100      # 每类 100 张
+#   bash scripts/go.sh --mini           # 小批量验收：每类 110 张（写到 <OUT_DIR>_mini）
+#   bash scripts/go.sh --small          # 小批量预览：每类 20 张（写到 <OUT_DIR>_smoke）
+#   bash scripts/go.sh --count 100      # 每类 100 张（写到 <OUT_DIR>_n100）
 #   bash scripts/go.sh --task A         # 只跑任务 A（参数原样传给 gen_images.py）
 #   bash scripts/go.sh --seed-salt 2    # 质检淘汰后补图，换种子重出
 #   SESSION=myrun bash scripts/go.sh    # 换会话名
@@ -62,7 +63,7 @@ export LOG_DIR="$LOG_DIR"
 echo "[$(date '+%F %T')] 开始批量（动态挑卡，阈值 \${SKIP_IF_USED_MB}MB）"
 WAIT=1 bash scripts/run_batch.sh $*
 echo
-echo "[$(date '+%F %T')] 全部结束。产物：$OUT_DIR"
+echo "[$(date '+%F %T')] 全部结束。全量产物：$OUT_DIR（小批量在 $OUT_DIR _smoke / _mini / _nN 后缀目录）"
 echo "可以 Ctrl-b d 离开，用 bash scripts/go.sh 再回来。"
 exec bash
 EOF
