@@ -254,16 +254,9 @@ def load_pipeline(model_dir, device, dtype_name, vae_tiling, tile_size, offload)
             print(f"VAE 转 bf16 失败，忽略：{exc}")
 
     if vae_tiling:
-        # tiling 会在块边界留接缝（细看是网格状条纹）。默认不开；
-        # 开了就把 tile 放大，接缝更少。
-        try:
-            if tile_size:
-                vae.enable_tiling(tile_sample_min_size=tile_size)
-            else:
-                vae.enable_tiling()
-            print(f"已开启 VAE tiling（tile={tile_size or '默认'}），注意检查接缝")
-        except Exception as exc:
-            print(f"VAE tiling 开启失败，忽略：{exc}")
+        # tiling 会在块边界留接缝（细看是网格状条纹）。默认不开，卡上显存不够时才开；
+        # AutoencoderKLQwenImage21 的 enable_tiling() 不接受参数，helper 里已兼容两种签名。
+        enable_vae_tiling(pipe, tile_size or 1024)
     if offload:
         try:
             pipe.enable_model_cpu_offload()
@@ -288,17 +281,32 @@ def call_kwargs(pipe, args):
 
 
 def enable_vae_tiling(pipe, tile_size=1024):
-    """按需打开 VAE tiling。2K 解码一次要吃 5~6 GB 连续显存，卡上有别人占用时会 OOM。"""
+    """按需打开 VAE tiling。
+
+    不同 diffusers 版本的 VAE 类签名不一样：AutoencoderKL 收 tile_sample_min_size，
+    而 AutoencoderKLQwenImage21 的 enable_tiling() 不收参数（tile 尺寸写死在配置里）。
+    这里按"带参数 → 不带参数"依次尝试，避免直接 TypeError 把 OOM 恢复流程打断。
+    """
     vae = getattr(pipe, "vae", None)
     if vae is None:
         return False
-    try:
-        vae.enable_tiling(tile_sample_min_size=tile_size)
-        print(f"已开启 VAE tiling（tile={tile_size}）")
+    if getattr(vae, "_gaoang_tiling", False):
         return True
-    except Exception as exc:
-        print(f"VAE tiling 开启失败：{exc}")
-        return False
+    for kwargs, desc in (({"tile_sample_min_size": tile_size}, f"tile={tile_size}"), ({}, "默认参数")):
+        try:
+            vae.enable_tiling(**kwargs)
+        except TypeError:
+            continue
+        except Exception as exc:
+            print(f"VAE tiling（{desc}）开启失败：{exc}")
+            continue
+        try:  # 让流水线侧也走 tiling 分支
+            vae._gaoang_tiling = True
+        except Exception:
+            pass
+        print(f"已开启 VAE tiling（{desc}）")
+        return True
+    return False
 
 
 def is_oom(exc):
