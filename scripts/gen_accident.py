@@ -104,7 +104,7 @@ def report(plan, output):
     print(f"OUT_DIR={output}")
 
 
-def generate(pipe, torch, item, extra):
+def generate(pipe, torch, item, extra, render_size):
     from PIL import Image
 
     with Image.open(item["background"]) as src:
@@ -112,7 +112,7 @@ def generate(pipe, torch, item, extra):
     generator = torch.Generator(device="cpu").manual_seed(item["seed"])
     # Qwen-Image-2.1-Turbo accepts the reference image and edit instruction together.
     return pipe(prompt=item["prompt"], image=reference,
-                width=RENDER_SIZE[0], height=RENDER_SIZE[1],
+                width=render_size[0], height=render_size[1],
                 generator=generator, **extra).images[0]
 
 
@@ -129,6 +129,10 @@ def main():
     ap.add_argument("--seed-count", type=int, default=4,
                     help="每个背景/类别的种子数，默认 4")
     ap.add_argument("--seed-salt", type=int, default=0)
+    ap.add_argument("--render-width", type=int, default=RENDER_SIZE[0],
+                    help=f"模型生成宽度，默认 {RENDER_SIZE[0]}")
+    ap.add_argument("--render-height", type=int, default=RENDER_SIZE[1],
+                    help=f"模型生成高度，默认 {RENDER_SIZE[1]}")
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--dynamic", action="store_true")
@@ -147,6 +151,9 @@ def main():
         sys.exit("输出目录不能位于参考图目录内")
     if args.seed_count < 1 or args.background_limit < 0:
         sys.exit("--seed-count 必须大于 0，--background-limit 不能小于 0")
+    if args.render_width < 1 or args.render_height < 1:
+        sys.exit("--render-width 和 --render-height 必须大于 0")
+    render_size = (args.render_width, args.render_height)
 
     try:
         plan = build_plan(input_dir, args.task, args.background_limit,
@@ -161,6 +168,7 @@ def main():
 
     if args.dry_run:
         report(plan, out_root)
+        print(f"RENDER_SIZE={render_size[0]}x{render_size[1]}")
         print("提示词示例：" + plan[0]["prompt"])
         return
 
@@ -200,7 +208,7 @@ def main():
         start = time.time()
         try:
             try:
-                image = generate(pipe, torch, item, extra)
+                image = generate(pipe, torch, item, extra, render_size)
             except Exception as exc:
                 if not is_oom(exc) or tiling_on:
                     raise
@@ -209,7 +217,7 @@ def main():
                 except Exception:
                     pass
                 tiling_on = enable_vae_tiling(pipe, args.tile_size)
-                image = generate(pipe, torch, item, extra)
+                image = generate(pipe, torch, item, extra, render_size)
             export_image(image).save(tmp, format="PNG")
             os.replace(tmp, dest)
             oom_streak = 0
