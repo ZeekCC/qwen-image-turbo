@@ -17,16 +17,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from env_local import data_root, default_model, load_env_local  # noqa: E402
-from gen_v3 import (RENDER_SIZE, call_kwargs, enable_vae_tiling, export_image,
-                    is_oom, load_pipeline, probe_free_hbm_gb)  # noqa: E402
+from gen_v3 import (call_kwargs, enable_vae_tiling, is_oom, load_pipeline,
+                    probe_free_hbm_gb)  # noqa: E402
 
 load_env_local()
 
 TASKS = ("rear_end", "sideswipe", "barrier", "chain")
-PROMPT_FILE = Path(__file__).resolve().parent.parent / "交通事故检测_数据生成提示词_formal100_v2.txt"
+PROMPT_FILE = Path(__file__).resolve().parent.parent / "交通事故检测_数据生成提示词_formal100_v3_strict.txt"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 DEFAULT_INPUT = Path(data_root()) / "references" / "formal100"
-DEFAULT_OUTPUT = Path(data_root()) / "outputs" / "traffic_accident_formal100"
+DEFAULT_OUTPUT = Path(data_root()) / "outputs" / "traffic_accident_formal100_strict1920_v3"
+RENDER_SIZE = (1920, 1088)  # Diffusers aligns dimensions down to multiples of 32.
+FINAL_SIZE = (1920, 1080)
 
 
 def load_prompts(path=PROMPT_FILE):
@@ -98,22 +100,35 @@ def report(plan, output):
                   f"{len({x['slot'] for x in items})} seeds）")
             print(f"示例：{items[0]['background'].name} → {items[0]['id']}.png")
     print(f"计划合计 {len(plan)} 张")
+    print(f"模型生成尺寸：{RENDER_SIZE[0]}×{RENDER_SIZE[1]}；裁边后 PNG：{FINAL_SIZE[0]}×{FINAL_SIZE[1]}")
     print(f"EXPECTED={len(plan)}")
     for task in TASKS:
         print(f"EXPECTED_{task}={sum(1 for item in plan if item['task'] == task)}")
     print(f"OUT_DIR={output}")
 
 
-def generate(pipe, torch, item, extra, render_size):
+def generate(pipe, torch, item, extra):
     from PIL import Image
 
     with Image.open(item["background"]) as src:
         reference = src.convert("RGBA")
     generator = torch.Generator(device="cpu").manual_seed(item["seed"])
     # Qwen-Image-2.1-Turbo accepts the reference image and edit instruction together.
+    # Leave output_resolution at the previous pilot's default for conditioning-image preprocessing.
     return pipe(prompt=item["prompt"], image=reference,
-                width=render_size[0], height=render_size[1],
+                width=RENDER_SIZE[0], height=RENDER_SIZE[1],
                 generator=generator, **extra).images[0]
+
+
+def export_native_image(image):
+    from PIL import Image, ImageFilter
+
+    if image.size != RENDER_SIZE:
+        raise ValueError(f"模型返回尺寸 {image.size}，预期 {RENDER_SIZE}")
+    image = image.convert("RGB")
+    # Crop four rows from top and bottom; keep native pixel scale without resizing.
+    image = image.crop((0, 4, FINAL_SIZE[0], 4 + FINAL_SIZE[1]))
+    return image.filter(ImageFilter.UnsharpMask(radius=1.0, percent=60, threshold=3))
 
 
 def main():
@@ -129,10 +144,6 @@ def main():
     ap.add_argument("--seed-count", type=int, default=4,
                     help="每个背景/类别的种子数，默认 4")
     ap.add_argument("--seed-salt", type=int, default=0)
-    ap.add_argument("--render-width", type=int, default=RENDER_SIZE[0],
-                    help=f"模型生成宽度，默认 {RENDER_SIZE[0]}")
-    ap.add_argument("--render-height", type=int, default=RENDER_SIZE[1],
-                    help=f"模型生成高度，默认 {RENDER_SIZE[1]}")
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--dynamic", action="store_true")
@@ -151,9 +162,6 @@ def main():
         sys.exit("输出目录不能位于参考图目录内")
     if args.seed_count < 1 or args.background_limit < 0:
         sys.exit("--seed-count 必须大于 0，--background-limit 不能小于 0")
-    if args.render_width < 1 or args.render_height < 1:
-        sys.exit("--render-width 和 --render-height 必须大于 0")
-    render_size = (args.render_width, args.render_height)
 
     try:
         plan = build_plan(input_dir, args.task, args.background_limit,
@@ -162,13 +170,14 @@ def main():
         sys.exit(f"计划展开失败：{exc}")
     if args.out is None and args.background_limit:
         if args.background_limit == 10 and args.task == ["rear_end"]:
-            out_root = DEFAULT_OUTPUT.with_name("traffic_accident_pilot40")
+            out_root = DEFAULT_OUTPUT.with_name("traffic_accident_pilot40_strict1920_v3")
         else:
-            out_root = DEFAULT_OUTPUT.with_name(f"traffic_accident_n{args.background_limit}")
+            out_root = DEFAULT_OUTPUT.with_name(f"traffic_accident_n{args.background_limit}_strict1920_v3")
 
     if args.dry_run:
         report(plan, out_root)
-        print(f"RENDER_SIZE={render_size[0]}x{render_size[1]}")
+        print(f"RENDER_SIZE={RENDER_SIZE[0]}x{RENDER_SIZE[1]}")
+        print(f"FINAL_SIZE={FINAL_SIZE[0]}x{FINAL_SIZE[1]}")
         print("提示词示例：" + plan[0]["prompt"])
         return
 
@@ -208,7 +217,7 @@ def main():
         start = time.time()
         try:
             try:
-                image = generate(pipe, torch, item, extra, render_size)
+                image = generate(pipe, torch, item, extra)
             except Exception as exc:
                 if not is_oom(exc) or tiling_on:
                     raise
@@ -217,8 +226,8 @@ def main():
                 except Exception:
                     pass
                 tiling_on = enable_vae_tiling(pipe, args.tile_size)
-                image = generate(pipe, torch, item, extra, render_size)
-            export_image(image).save(tmp, format="PNG")
+                image = generate(pipe, torch, item, extra)
+            export_native_image(image).save(tmp, format="PNG")
             os.replace(tmp, dest)
             oom_streak = 0
         except Exception as exc:

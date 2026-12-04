@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dynamic NPU supervisor for the Formal100 image-editing dataset.
+# Dynamic NPU supervisor for the strict-prompt native-1920 Formal100 dataset.
 
 set -u
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -79,13 +79,13 @@ free_card() {
 
 launch() {
     local card="$1" pid; shift
-    echo -e "\n===== $(date '+%F %T') accident worker card=$card args=$* =====" >> "$LOG_DIR/accident_card$card.log"
+    echo -e "\n===== $(date '+%F %T') accident-native1920 worker card=$card args=$* =====" >> "$LOG_DIR/accident_native1920_card$card.log"
     ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
         nohup "$PY_BIN" "$REPO_DIR/scripts/gen_accident.py" --dynamic \
         --model "$MODEL" --input-dir "$INPUT_DIR" --device npu:0 "$@" \
-        >> "$LOG_DIR/accident_card$card.log" 2>&1 &
+        >> "$LOG_DIR/accident_native1920_card$card.log" 2>&1 &
     pid=$!; PID2CARD[$pid]=$card
-    echo "启动事故图生图 worker：卡$card pid=$pid；日志 $LOG_DIR/accident_card$card.log"
+    echo "启动事故图生图 worker：卡$card pid=$pid；日志 $LOG_DIR/accident_native1920_card$card.log"
     sleep "$LAUNCH_GAP"
 }
 
