@@ -70,3 +70,5 @@ scripts/env.local.sh
 
 # ---------- 本地测试出图（脚本误写到仓库根目录的 PNG，不入库） ----------
 /*.png
+/formal100/
+/formal100.zip
