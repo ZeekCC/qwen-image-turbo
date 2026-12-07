@@ -3,7 +3,7 @@
 """三类城市目标批量文生图（Qwen-Image-2.1-Turbo，diffusers + torch_npu）
 
 提示词数据在 prompts/prompt_data_infra.py，结构参考《三类目标提示词设计.md》并明确修正护栏为道路中心分隔护栏。
-与旧版本完全隔离：默认输出 road_infra_text2image_nN/，**不写任何元数据**，
+与旧版本及上一轮提示词隔离：默认输出 road_infra_text2image_promptv2_nN/，**不写任何元数据**，
 断点续跑只看目标 PNG 是否已存在。
 按提示词矩阵分别运行三类任务；普通分辨率输出目录按每类数量隔离。
 
@@ -258,7 +258,7 @@ def main():
     ap = argparse.ArgumentParser(description="data_infra 批量出图（Qwen-Image-2.1-Turbo）")
     ap.add_argument("--model", default=default_model())
     ap.add_argument("--out", default=None,
-                    help="默认 /data_1/shixi/shixi_gaoang/outputs/road_infra_text2image_nN；"
+                    help="默认 /data_1/shixi/shixi_gaoang/outputs/road_infra_text2image_promptv2_nN；"
                          "--count 影响每类张数，默认700"
                          "（不读 OUT_DIR 环境变量，避免与旧版本混写）")
     ap.add_argument("--device", default="npu:0")
@@ -291,7 +291,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        out_root = Path(data_root()) / "outputs" / f"road_infra_text2image_n{per_class}"
+        out_root = Path(data_root()) / "outputs" / f"road_infra_text2image_promptv2_n{per_class}"
     guard_out_dir(out_root)
 
     if args.dry_run:
