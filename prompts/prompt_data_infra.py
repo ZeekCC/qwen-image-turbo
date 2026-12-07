@@ -113,20 +113,21 @@ def _text_pool():
 
 def _make(task):
     if task == "people_banner":
+        texts = _text_pool()
         template = (
             "Photorealistic documentary photograph from {camera}, with the drone {altitude}, {light}, {weather}. "
             "The setting is {scene}. Show exactly {group} gathered naturally {position}. "
             "They are visibly holding one long, broad cloth banner horizontally at chest height; "
             "the banner is stretched between their hands, with two clearly held ends, realistic fabric and no unsupported floating cloth. "
-            "The banner is {color}; it may be plain or carry ordinary event lettering, but readable text is incidental and is not required. "
-            "Prioritize the people, their visible grip on the banner, their arrangement, and the varied aerial viewpoint. {layout} "
+            "The banner is {color}, with large, visible Chinese wording printed on the cloth: “{text}”. "
+            "The wording must appear on the physical fabric, not as an overlay; keep the people, their visible grip on the banner, their arrangement, and the varied aerial viewpoint as the primary focus. {layout} "
             "Keep every person on a plausible pedestrian surface such as a courtyard, lawn edge, plaza, field boundary or path; "
             "do not place the group across an active vehicle lane. Show enough surrounding context to identify the event, with realistic body scale, "
             "clear separation between people and natural shadows. Vary camera bearing, height, tilt and group placement across images. "
             "No highway scene, no roadblock, no banner laid over a road, no close-up ground-level camera, no watermark, no captions, no detection boxes, no collage."
         )
-        axes = [PEOPLE_CAMERAS, PEOPLE_ALTITUDES, LIGHTS, WEATHER, PEOPLE_SCENES, GROUPS, PEOPLE_POSITIONS, PEOPLE_BANNERS, PEOPLE_LAYOUTS]
-        keys = ["camera", "altitude", "light", "weather", "scene", "group", "position", "color", "layout"]
+        axes = [PEOPLE_CAMERAS, PEOPLE_ALTITUDES, LIGHTS, WEATHER, PEOPLE_SCENES, GROUPS, PEOPLE_POSITIONS, PEOPLE_BANNERS, PEOPLE_LAYOUTS, texts]
+        keys = ["camera", "altitude", "light", "weather", "scene", "group", "position", "color", "layout", "text"]
     elif task == "banner_text":
         texts = _text_pool()
         template = (
@@ -161,8 +162,8 @@ def _make(task):
     total = prod(len(axis) for axis in axes)
     prompts = []
     for seq in range(PER_CLASS):
-        if task == "banner_text":
-            # Guarantee a different exact Chinese phrase in every one of the 700 images.
+        if task in ("people_banner", "banner_text"):
+            # Guarantee a different exact Chinese phrase in every banner image.
             combo_total = prod(len(axis) for axis in axes[:-1])
             index = ((2 * seq + 1) * combo_total) // (2 * PER_CLASS)
             values = [None] * (len(axes) - 1)
