@@ -1,185 +1,391 @@
 # -*- coding: utf-8 -*-
-"""Diverse aerial text-to-image prompts for three road/community tasks."""
-from math import prod
+"""三类城市目标的中文无人机文生图提示词矩阵。
+
+提示词按场景、主体关系、构图、天气和镜头变量确定性组合；所有任务均为纯文生图。
+"""
+from hashlib import sha256
+from math import gcd
 
 TASKS = ("people_banner", "banner_text", "guardrail_damage")
 TASK_NAMES = {
     "people_banner": "人员拉横幅检测",
     "banner_text": "横幅及横幅文字识别",
-    "guardrail_damage": "道路护栏破损检测",
+    "guardrail_damage": "城市道路中心分隔护栏破损检测",
 }
 PER_CLASS = 700
 
-CAMERAS = ["near-vertical overhead drone view", "steep top-down oblique drone view", "high oblique aerial view looking down", "overhead drone photograph with a slight forward angle"]
-PEOPLE_CAMERAS = ["high-altitude near-vertical nadir view showing the group and event layout", "steep 80-degree overhead view from above the front of the group", "70-degree oblique drone view from the group's front-left", "70-degree oblique drone view from the group's front-right", "wide aerial view from directly above, with the group small in its surroundings", "diagonal top-down view showing the banner, people and event space", "drone view from above a courtyard corner, looking diagonally across the gathering", "high oblique view from above the lawn, showing people against the event setting", "straight-down drone photograph with clear spacing between people", "moderately high drone view looking down across the plaza and group", "broad overhead view with the group positioned off-center", "oblique overhead view from above and behind the group, with the banner visible"]
-PEOPLE_ALTITUDES = ["about 35 meters above ground", "about 50 meters above ground", "about 65 meters above ground", "about 80 meters above ground", "about 100 meters above ground"]
-LIGHTS = ["soft morning daylight", "bright overcast daylight", "clear afternoon sunlight with soft shadows", "late-afternoon warm daylight", "even diffuse daylight"]
-WEATHER = ["clear dry weather", "lightly overcast weather", "bright spring weather", "calm autumn weather"]
+LIGHTS = [
+    "清晨柔和自然光，人物和横幅投下方向一致的浅淡阴影",
+    "晴天明亮但不过曝，布料颜色和地面纹理层次分明",
+    "薄云天气的均匀散射光，画面反差适中",
+    "午后阳光穿过树冠，在场地上形成真实斑驳阴影",
+    "傍晚偏暖自然光，仍能辨认人物动作和目标结构",
+    "阴天明亮环境光，建筑、道路和目标细节清楚",
+]
+WEATHER = ["晴朗无雨", "多云间晴", "明亮阴天", "春日清爽天气", "秋日干燥天气"]
 
+# 第一类重点是人正在拉、展、挂横幅的动作关系；横幅必须确有印字，
+# 但无需像 OCR 类那样把每个字拍到可读。
 PEOPLE_SCENES = [
-    "a primary-school playground during a school sports day", "a university campus courtyard during graduation week",
-    "a school entrance during a parent open day", "a community square during a neighborhood festival",
-    "a park lawn at a weekend family picnic", "a scenic park gathering before a group outing",
-    "a hilltop rest area where a hiking club has gathered", "a riverside picnic lawn during a club outing",
-    "an outdoor company team-building event on a grass field", "an assembly in the courtyard of a factory campus",
-    "a town cultural-center plaza during a public celebration", "a village basketball court during a local sports event",
-    "a public garden during a volunteer activity", "a campus entrance during a student welcome event",
-    "a broad pedestrian plaza before an outdoor meeting", "an outdoor charity event beside a community hall",
-    "a park amphitheater before a group performance", "a village harvest celebration in an open square",
-    "a school field during a science fair", "a botanical garden gathering for an organized tour",
-    "a neighborhood courtyard during a property-owner meeting", "a scenic overlook where a tour group has assembled",
-    "an outdoor book fair in a pedestrian plaza", "a sports-club gathering beside a playing field",
+    "小学操场的运动会开幕前，跑道和观众区清晰可见",
+    "大学校园中央庭院的毕业季布置现场，周围是教学楼和树池",
+    "学校入口广场的迎新活动，校门和步行入口处于背景",
+    "社区文化广场的邻里节现场，周围有活动桌椅和居民楼",
+    "公园草坪上的周末家庭郊游集合点，附近有步道和树荫",
+    "郊游团在山脚停车休息区旁的开阔草地集合，远处可见山林",
+    "徒步社团在景区入口前整队出发，周围有导览步道和植被",
+    "河滨公园的户外野餐活动区，横幅和人员位于草坪边缘",
+    "企业户外团建活动的草地场地，周围有分组活动布置",
+    "厂区综合楼前的员工活动庭院，建筑入口和步行广场可见",
+    "镇文化中心前的节庆广场，周围有临时活动摊位",
+    "乡村篮球场边的社区体育活动，场地边线和看台入口可见",
+    "公共花园里的志愿者集合区，花坛和园路构成环境",
+    "校园迎新日的林荫庭院，学生从教学楼方向步行而来",
+    "城市步行广场上的户外会议签到区，周围是行人空间和建筑",
+    "社区活动中心门前的公益活动集合点，入口和布告栏作为背景",
+    "公园小型露天舞台旁的演出准备区，座椅和舞台边界可见",
+    "村镇丰收庆典的公共空地，周边有低层民居和节庆布置",
+    "校园科技节的室外展示区，附近可见教学楼和临时展台",
+    "植物园参观团的集合平台，花园小径和树木形成自然背景",
+    "住宅小区公共庭院的业主交流活动，楼栋入口和绿化可见",
+    "景区观景平台旁的旅行团集合点，远处可见步道和自然景观",
+    "步行街的书展或文化市集入口，摊位沿步行区域布置",
+    "体育社团在球场外的集合区，球场围网和运动场地可见",
+    "社区亲子运动会的学校操场边缘，家长和儿童分布自然",
+    "城市公园的公益跑活动集合区，起终点布置位于步行道旁",
+    "乡镇集市旁的节庆空地，横幅设置在不影响车辆通行的步行区",
+    "文化馆外的群众活动庭院，入口台阶和铺装场地可见",
+    "露营地的公共草坪上，帐篷和野餐区处于远景而非主体前方",
+    "社区篮球场旁的青少年活动日，球场和周边围栏可见",
 ]
-GROUPS = ["three adults", "four adults", "five adults", "six adults", "seven people", "eight people", "a mixed-age group of five", "four young adults", "six event participants", "five volunteers"]
-PEOPLE_BANNERS = ["red cloth", "white fabric with a red border", "yellow fabric", "blue fabric with light trim", "white cloth with dark trim", "green fabric", "red cloth with a narrow white edge"]
-PEOPLE_POSITIONS = [
-    "on the paved edge of the event courtyard", "on a broad plaza beside the gathering area",
-    "on the grass at the edge of the group activity", "beside, but not across, a pedestrian path",
-    "in the open area in front of the assembled group", "on a lawn beside the outdoor event",
-    "at the edge of the picnic or recreation area", "in a clear pedestrian area away from vehicle traffic",
+PEOPLE_CAMERAS = [
+    "无人机正俯视的近垂直视角，清楚显示人员、手部抓握点和横幅平面",
+    "无人机从队伍前方斜俯拍，人物面向镜头一侧，现场空间同时入画",
+    "无人机从队伍后方偏左斜俯拍，横幅和活动场地呈对角线关系",
+    "无人机从队伍后方偏右斜俯拍，人物不排成僵硬的直线",
+    "无人机从庭院一角向下拍摄，横幅、队伍和建筑入口形成纵深",
+    "无人机从草坪上方的侧前方拍摄，人物和横幅在场地中偏左",
+    "较高的无人机广角俯拍，活动空间占主要背景，拉横幅的人仍清楚可辨",
+    "中高空斜俯拍，横幅沿画面对角线展开，现场道路或步道提供方向参照",
+    "近垂直俯拍并略微偏转机身，人员分布自然，横幅轮廓完整可见",
+    "低一些的空中斜俯视角，能看见横幅正面和地面活动空间",
+    "无人机从人群侧上方拍摄，横幅横向贯穿画面中部",
+    "无人机从活动场地上空远一些拍摄，队伍与周围场景保持真实尺度",
 ]
-PEOPLE_LAYOUTS = [
-    "The group forms a loose straight line, with people spaced naturally and each person gripping the banner with both hands or holding one end.",
-    "Two people hold the ends while the others support the lower edge; hands visibly connect to the cloth.",
-    "People stand behind the banner at chest height, facing the drone enough for their arrangement and the banner to be understood.",
-    "The banner is stretched horizontally between the group, held around chest height and not touching the ground.",
+PEOPLE_ALTITUDES = ["离地约30米", "离地约40米", "离地约50米", "离地约60米", "离地约75米", "离地约90米"]
+PEOPLE_GROUPS = [
+    "两名成年人分别拉住横幅左右两端",
+    "三名成年人由两端和中部共同展开展幅",
+    "四名活动参与者分散站位、协力拉平横幅",
+    "五名志愿者中两人持住端部、其余人员整理布面",
+    "六名师生在操场边共同展开横幅，动作和站位各不相同",
+    "一组成年人和青少年混合的五人小组共同拉住横幅",
+    "七名活动参与者中多人牵持横幅，其余人员协助抻平边缘",
+    "四名成年人在横幅两端及一侧协同固定布面",
+    "两名成年人先拉住两端，第三人正在整理横幅中部",
+    "五名家庭成员在草坪边协力展开横幅，儿童位于成人身旁",
+]
+PEOPLE_ACTIONS = [
+    "双手抓住布边向两侧拉伸，手与布料接触清楚",
+    "两端人员抬高手臂将横幅展开，其他人托住下缘",
+    "一端人员固定布角，另一端人员向外拉平布面",
+    "多人正在整理轻微下垂的布面，动作有先后而非同步摆拍",
+    "部分人员扶住横幅上缘，另两人拉住两端使其保持展开",
+    "一人弯腰固定下角，其他人站立拉住横幅两侧",
+    "两端人员将横幅系到活动区内的支架，旁人协助抻平",
+    "参与者自然站在横幅后方或两侧，至少两人明确握住布料两端",
+]
+PEOPLE_PLACEMENTS = [
+    "位于活动草坪边缘的步行区域内，不占用车行道",
+    "位于庭院铺装空地中央，远离机动车入口",
+    "沿操场外侧步道展开，跑道和运动场留在背景",
+    "在广场入口的步行集散区展开，横幅不横挡机动车通道",
+    "在公园林荫步道旁的开阔草地上展开，树木不遮住主要人物",
+    "在建筑门前台阶下方的活动平台展开，入口仍保持通畅",
+    "在野餐区和步道交界的空地展开，不跨越道路",
+    "在活动舞台前的观众区域边缘展开，舞台和参与者形成合理空间关系",
+]
+PEOPLE_BANNER_COLORS = ["红底白字", "白底红字", "黄色布面配深色字", "蓝色布面配白字", "绿色布面配白字", "深蓝布面配浅色字", "橙红色布面配白字"]
+PEOPLE_FABRIC = [
+    "长条形布质横幅有自然轻微褶皱和受力后的张力",
+    "横幅中段略微下垂，两个端部被人员拉紧",
+    "布面基本展开，边缘随微风有少量起伏",
+    "横幅呈自然斜向，布料没有漂浮或脱离手部",
+]
+PEOPLE_TEXTS = [
+    "校园运动会 青春逐梦奋勇争先", "校园开放日 欢迎家长走进美丽校园", "欢迎新同学 携手开启青春新篇章",
+    "毕业季留念 祝愿同学前程似锦", "社区邻里节 邻里相伴共享欢乐时光", "志愿服务活动 奉献友爱互助进步",
+    "亲子运动会 快乐运动健康成长", "春日郊游行 一路欢笑拥抱自然", "秋日登山行 携手同行欣赏美景",
+    "徒步俱乐部 坚持前行乐享健康", "团队建设日 凝心聚力共创佳绩", "职工运动会 团结拼搏展现风采",
+    "年度工作会议 同心同向共谋发展", "项目启动会 齐心协力共创未来", "开业庆典活动 欢迎各位朋友光临",
+    "公益宣传周 携手公益传递温暖", "环保行动日 保护环境从我做起", "消防宣传活动 关注消防珍爱生命",
+    "安全生产活动 人人讲安全事事重安全", "乡村丰收节 庆丰收迎美好生活", "欢迎各地友人 相聚小镇共赏风光",
+    "校友返校日 重温校园情谊共叙发展", "健康生活节 运动健康快乐同行", "社区文化节 欢聚一堂共建美好家园",
 ]
 
-TEXT_PREFIXES = [
-    "校园运动会", "校园开放日", "欢迎新同学", "毕业季留念", "青春正当时", "社区邻里节", "志愿服务队", "文明实践日", "亲子运动会", "快乐读书节",
-    "春日郊游行", "秋日登山行", "徒步俱乐部", "户外拓展营", "团队建设日", "职工运动会", "年度工作会", "项目启动会", "开业庆典日", "文艺汇演场",
-    "公益宣传周", "环保行动日", "消防宣传月", "安全生产月", "乡村振兴路", "金秋丰收节", "欢迎各地友人", "校友返校日", "携手做公益", "健康生活节",
-    "社区文化节", "邻里联欢会", "少年足球赛", "校园艺术节", "亲近大自然", "快乐出发吧", "携手向未来", "团结一家亲", "运动快乐多", "相聚在此刻",
-]
-TEXT_SUFFIXES = [
-    "加油助威", "欢迎参与", "快乐同行", "共创佳绩", "携手同行", "梦想起航", "共筑美好", "一路欢笑", "共享欢乐", "再创辉煌",
-    "温暖同行", "绿色生活", "放飞梦想", "友谊长存", "乐享生活", "安全第一", "文明有礼", "幸福安康", "共创未来", "不负韶华",
-    "亲子同乐", "活力满满", "喜迎宾客", "共庆佳节", "奋勇争先", "健康快乐", "守护家园", "一路向阳", "精彩无限", "平安顺遂",
-]
+# 第二类把横幅作为主要目标：低一些的航拍、占比更大、布面朝向镜头，
+# 文字区平整且字高足够；场景仍是活动现场，不生成覆盖道路的巨幅布。
 TEXT_SCENES = [
-    "a school sports field", "a university courtyard", "a community-center plaza", "a public park lawn",
-    "a scenic picnic site", "a hiking-club gathering point", "a pedestrian square during a festival",
-    "an outdoor meeting area", "a village cultural square", "a company campus courtyard",
-    "a school entrance plaza", "a riverside recreation lawn", "a botanical-garden event area",
-    "an outdoor charity gathering", "a neighborhood playground", "a town pedestrian street during a celebration",
+    "小学操场运动会入口旁的步行集散区，跑道只作为背景",
+    "大学校园毕业活动的庭院入口，教学楼立面远离横幅主体",
+    "社区中心门前的节庆广场，横幅位于广场内部",
+    "城市公园草坪的活动入口，步道和树木留作环境参照",
+    "郊游集合地的草坪平台，远景有自然景观和步行小径",
+    "徒步活动起点的景区入口平台，参与者在横幅后方集合",
+    "步行街文化节的入口区域，周围为商铺立面和步行空间",
+    "社区运动会的球场边缘，球场和观众区位于背景",
+    "镇文化广场的文艺活动现场，横幅处于人群前方的步行空地",
+    "企业园区的员工活动庭院，办公楼入口作为远景",
+    "校园迎新日的林荫广场，横幅悬挂在活动区入口支架上",
+    "河滨公园的亲子活动草坪，河岸和步道在背景中",
+    "城市公益活动的广场一角，志愿服务桌位于远处",
+    "社区游园会入口内侧，居民楼和花坛构成环境",
+    "镇中心步行街的节庆布置区，横幅不进入车行道",
+    "植物园活动集合平台，花园步道位于横幅两侧",
+    "公共图书馆外的读书活动广场，入口和临时活动桌可见",
+    "露天演出场地的观众入口，横幅固定在入口内侧",
+    "乡村丰收庆典的文化广场，周围是低层建筑和摊位",
+    "社区亲子活动的庭院空地，横幅位于步行区而非道路上",
 ]
-TEXT_GROUPS = ["three to five event participants", "four adults", "five young people", "six volunteers", "a group of five family members", "a group of six visitors", "seven community members", "four event participants"]
+TEXT_CAMERA = [
+    "离地约18米的低空无人机斜俯拍，镜头朝向横幅正面",
+    "离地约24米的无人机前侧方俯拍，横幅平面清晰且透视轻微",
+    "离地约30米的低空斜俯视角，能同时看清横幅全貌和活动背景",
+    "离地约36米的无人机侧前方拍摄，横幅以小角度斜置于画面",
+    "离地约42米的近距离空中俯拍，横幅占据画面中心区域",
+    "离地约48米的无人机斜俯拍，拍摄方向使布面文字朝向镜头",
+    "略高于活动入口的无人机向下拍摄，避免过强透视压缩文字",
+    "从横幅正前上方拍摄的空中视角，布面四边完整进入画面",
+]
+TEXT_GROUPS = [
+    "两名参与者分别握住横幅两端", "三名志愿者站在横幅后方并拉住两端和中部",
+    "四名学生在横幅后方自然站立并协力展布", "五名社区活动参与者分站两端和后侧",
+    "六名活动参与者在横幅后方形成松散队形", "两名工作人员固定入口支架，三名参与者站在后方",
+    "四名家庭成员在横幅后方合影但不遮挡文字", "三名工作人员正在把横幅固定到活动区入口支架",
+]
+TEXT_DISPLAYS = [
+    "由两端人员手持，在活动参与者身前横向展开",
+    "由多人在步行广场内托住两端和下缘，平稳展示",
+    "固定在活动区入口的独立轻型支架上，支架不横跨道路",
+    "悬挂在庭院入口内侧的两根立柱之间，远离机动车通道",
+    "在草坪活动区前方由人员手持，布面朝向无人机镜头",
+    "在球场或广场边缘的步行区由人员拉开，背景仍能看出活动现场",
+]
 TEXT_POSITIONS = [
-    "at the edge of the event area, with the group behind it", "on a paved pedestrian area immediately in front of the group", "beside the gathering area, away from vehicle lanes",
-    "at the front of the assembled participants", "near the event entrance, clearly within the pedestrian space", "along the edge of the gathering plaza with people holding both ends",
-    "in an open courtyard or plaza, clear of vehicle lanes", "at the gathering point with the group standing directly behind it",
+    "横幅位于参与者身前，周围保留步行和集合空间",
+    "横幅位于活动入口内侧，入口和人群的空间关系清楚",
+    "横幅在广场一侧沿活动区布置，不占用车辆通行空间",
+    "横幅位于草坪和铺装步道交界处，人员站在布面后方",
+    "横幅设在舞台或球场旁的步行区域，目标周围无遮挡",
+    "横幅位于活动集结点前沿，留出完整背景和清楚边界",
 ]
-TEXT_COLORS = ["red fabric with large white characters", "white fabric with bold red characters", "yellow fabric with large black characters", "blue fabric with bright white characters", "green fabric with white characters", "white fabric with dark blue characters"]
-TEXT_CAMERA = ["a low-altitude drone at about 25 meters", "a drone about 35 meters above the event", "a drone about 45 meters above the gathering", "a slightly oblique drone view from about 55 meters"]
+TEXT_COLORS = [
+    "红色布面配粗大的白色印刷汉字", "白色布面配醒目的红色印刷汉字",
+    "黄色布面配高对比度黑色印刷汉字", "深蓝色布面配白色印刷汉字",
+    "绿色布面配白色印刷汉字", "橙红色布面配浅色印刷汉字",
+]
+TEXT_HEADS = [
+    "校园运动会", "校园开放日", "社区邻里节", "公园徒步活动", "郊游出发仪式", "企业团建活动",
+    "年度工作会议", "志愿服务活动", "公益宣传活动", "乡村丰收庆典", "文艺汇演活动",
+    "青少年体育节", "社区亲子活动", "开业庆典活动",
+]
+TEXT_TAILS = [
+    "青春逐梦奋勇争先", "欢迎师生家长共襄盛会", "携手同行共建美好家园", "快乐出发一路欣赏风景",
+    "一路欢笑拥抱美好春光", "凝心聚力携手共创佳绩", "同心同向共谋发展新篇", "奉献友爱互助共同进步",
+    "携手公益让爱温暖人心", "庆丰收迎盛会共享好生活", "欢聚一堂共赏精彩节目", "运动健康快乐成长",
+    "亲子相伴共享欢乐时光", "欢迎各位朋友莅临参加", "文明参与共创和谐氛围", "团结协作展现团队风采",
+    "坚持锻炼享受健康生活", "携手奋进共赴美好未来", "传承文化感受艺术魅力", "相聚校园共叙师生情谊",
+    "绿色出行共同守护环境", "安全相伴让生活更加美好", "邻里守望共筑幸福生活", "用心服务传递温暖与关怀",
+    "携手并肩迎接新的挑战", "分享喜悦共度美好时光", "欢迎新朋友加入快乐旅程", "青春同行友谊地久天长",
+    "团结拼搏赛出友谊风采", "用脚步丈量山水之美", "亲近自然享受户外乐趣", "互帮互助一路平安顺利",
+    "齐心协力把活动办得更好", "欢迎大家走进美丽校园", "携手志愿服务建设文明社区", "健康生活从每天运动开始",
+    "凝聚邻里力量共创幸福家园", "真诚相聚共话美好明天", "同庆佳节共享团圆喜悦", "携手合作开启崭新征程",
+    "让运动成为快乐生活的一部分", "欢乐相聚共度难忘时光", "共建绿色家园共享清新环境", "热情服务欢迎远方来客",
+    "用爱心点亮每一个平凡日子", "相约美好时节共赴精彩活动", "携手成长创造美好回忆", "凝聚热爱奔向共同目标",
+    "安全有序文明参与活动", "共享运动乐趣绽放青春活力",
+]
+TEXTS = [f"{head} {tail}" for head in TEXT_HEADS for tail in TEXT_TAILS]
 
+# 第三类明确限定为道路中央分隔设施。名单中不包含人行道边栏、路缘护栏、
+# 路侧防护栏或桥梁外侧栏杆；每条生成提示还会重复中央分隔和排除条件。
 GUARDRAIL_STREETS = [
-    "a compact city neighborhood street lined with small shops", "a residential street beside apartment blocks",
-    "a town-center street with storefronts and sidewalks", "a village main street beside homes and small businesses",
-    "a suburban local street near a school zone", "a narrow town street with curbside parking",
-    "a city street beside a public park", "a neighborhood road at a signalized intersection",
-    "a village street near a market square", "a local street beside a bus stop and shops",
-    "a residential road with mature street trees", "a small-town street near a clinic and community buildings",
-    "an urban street undergoing routine maintenance", "a neighborhood street beside a canal-side walkway",
-    "a town street near a pedestrian crossing", "a city block with mixed residential and commercial buildings",
-    "a village school frontage road", "a local road through a dense low-rise neighborhood",
+    "商铺和人行道密集的城市主干道，中央有分隔双向车流的安全岛",
+    "公寓楼之间的城市次干道，中央分隔带种有低矮绿植",
+    "镇中心双向街道，两侧是店面，车道中央设有连续金属隔离栏",
+    "乡镇主街，两侧为住宅和小商铺，道路中心有低矮混凝土分隔岛",
+    "学校周边的城市道路，中央隔离栏与斑马线、校门处于同一街区",
+    "公园旁的双向城市街道，绿化分隔带位于两组对向车道之间",
+    "居民区路口附近的双向道路，中央安全岛延伸经过信号灯路口",
+    "菜市场周围的镇区道路，中央隔离设施与路面标线清楚可见",
+    "公交站和沿街商铺附近的城市主路，护栏沿道路中心线布设",
+    "有成熟行道树的城市街区道路，中央分隔栏不与两侧人行道相连",
+    "社区医院附近的城镇道路，中央隔离岛和两侧机动车道都入画",
+    "商业与住宅混合街区的双向道路，中心分隔栏靠近画面主体",
+    "正在进行常规市政维护的城市街道，中央隔离设施仍保持连续可辨",
+    "运河附近的镇区双向道路，中心分隔栏沿车流方向延伸",
+    "人行横道附近的城区道路，中央防护栏位于路面中心分隔带",
+    "低层建筑密集的乡镇主街，中央分隔栏将相反方向车流隔开",
+    "村镇学校前的双向街道，中央有连续的金属分隔护栏",
+    "公交线路经过的城市次干道，中央隔离设施与公交站相邻但不在路边",
+    "十字路口前的城市道路，中央分隔栏在开口和导流区附近延伸",
+    "社区商业街的一段双向车行道，中心护栏清楚位于两股车流之间",
 ]
-GUARDRAIL_TYPES = [
-    "a waist-high metal pedestrian railing along the sidewalk", "a short steel barrier separating the sidewalk from traffic",
-    "a painted metal railing beside a neighborhood road", "a low metal divider at the edge of a town street",
-    "a pedestrian guardrail beside a school entrance", "a steel railing protecting a roadside drainage channel",
-    "a short bridge-side railing on a local street", "a metal divider along a compact urban median",
-    "a roadside railing beside a village footpath", "a low safety railing beside a bus stop",
+MEDIAN_TYPES = [
+    "道路中心分隔带上的金属管式中央隔离护栏",
+    "双向机动车道之间的钢制中央分隔栏，立柱固定在中央安全岛上",
+    "道路中心线上的低矮混凝土中央隔离护栏",
+    "城市道路中央分隔带上的金属网格隔离护栏",
+    "中央安全岛上的深色金属管状护栏，隔开相反方向的车辆",
+    "道路正中间连续设置的钢制中央隔离设施，带有清楚的立柱和横杆",
+    "绿化中央分隔带边缘的金属隔离栏，左右两侧均为机动车道",
+    "镇区道路中心安全岛上的浅色钢管分隔护栏",
 ]
-GUARDRAIL_DAMAGE = [
-    "one section is bent outward and two posts lean", "a short rail segment is missing, leaving a clear gap",
-    "one joint is separated and the adjacent rail is twisted", "several bars are bent and unevenly spaced",
-    "two nearby sections are dented and misaligned", "one post is broken near its base and the rail sags",
-    "a short section is pushed down toward the curb", "three bars are visibly bent while the rest remains intact",
-    "a rail end is detached and angled away from the sidewalk", "multiple small deformations appear along one short stretch",
-    "one panel is cracked and displaced", "a damaged section has a bent top rail and tilted supports",
+MEDIAN_DAMAGE = [
+    "中央护栏一小段向车道侧弯曲，邻近两根立柱倾斜，前后完好段仍可对照",
+    "中央栏杆有一段横杆断裂并形成清楚缺口，断口两侧结构仍连接在立柱上",
+    "中央分隔栏缺失一个短节段，形成边界明确的空档，前后护栏连续可见",
+    "中央护栏连续数根立柱倾斜，顶部横杆随之下沉，损坏集中在一段",
+    "中央护栏一处连接件脱开，横杆错位并从立柱旁翘起",
+    "中央隔离栏受到局部挤压，出现凹陷和横杆错位，但没有夸张扭曲",
+    "中央护栏的一个支柱从底座断裂，邻近栏杆向一侧下垂",
+    "中央分隔栏有两段相邻横杆变形，立柱间距和栏线出现明显异常",
+    "中央隔离栏一处面板破裂并向内偏移，破损边界清楚",
+    "中央护栏出现两处彼此分开的损坏，两个缺陷之间保留一段完好栏杆",
+    "中央分隔护栏沿线有三处小范围弯折，彼此分开且各自清晰可辨",
+    "中央栏杆一处端部脱离立柱并斜向翘起，附近固定点仍正常",
+    "中央护栏有一处明显碰撞凹陷和另一处立柱歪斜，损坏没有扩散到整段道路",
+    "中央分隔栏局部栏片缺失，底座和相邻正常栏片共同显示出结构缺损",
 ]
-GUARDRAIL_COUNTS = ["one obvious damaged location", "two separate damaged locations a few meters apart", "three small damaged locations along the same street railing"]
-GUARDRAIL_CONTEXT = [
-    "intact railing continues before and after each damaged section", "the curb and sidewalk make the railing location easy to judge",
-    "nearby shopfronts and parked bicycles provide ordinary street context", "the surrounding street remains usable and undamaged",
-    "a pedestrian crossing is visible nearby", "the railing is clearly separate from any vehicle crash scene",
-    "show the rail posts, top bar, curb line and pavement texture clearly", "the damage is visually distinct from ordinary shadows and paint marks",
+MEDIAN_EXTENT = [
+    "一处集中损坏，旁边连续完好的中央护栏清楚可见",
+    "两处相隔数米的损坏点，同一段中央分隔栏上均能辨认",
+    "三处较小破损沿中央分隔带分布，画面能分别看清每一处",
+    "一处主要弯折并伴随邻近连接松脱，属于同一连续缺陷区域",
 ]
-GUARDRAIL_CAMERA = ["a low-altitude drone view from about 25 meters", "a drone about 35 meters above the street", "a slightly oblique aerial view from about 45 meters", "a close overhead drone inspection view from about 55 meters"]
+MEDIAN_CONTEXT = [
+    "清楚呈现道路中心线、中央安全岛边界、两侧相反方向车道和车道标线",
+    "损坏栏段前后都有完好中央栏杆，便于比较正常结构与破损结构",
+    "附近车辆只作为尺度参照且不遮住缺陷，画面不表现碰撞过程",
+    "两侧可见沿街店面与人行道，但目标始终位于车道中央分隔带",
+    "斑马线或路口导流线说明这是普通城市街道，不是高速公路",
+    "中央隔离设施的底座、立柱、横杆和路面接触位置清晰可辨",
+    "城镇建筑、路树或公交站提供日常街景背景，不遮挡损坏位置",
+    "破损呈真实材料变形或结构缺失，而非阴影、污渍或单纯掉漆",
+]
+MEDIAN_CAMERAS = [
+    "离地约18米的低空无人机斜俯拍，沿中央分隔护栏方向观察",
+    "离地约24米从道路一侧上方斜拍，中央栏杆占据画面主要区域",
+    "离地约30米的近距离斜俯视角，清楚显示护栏横杆、立柱和破损点",
+    "离地约36米的无人机视角，中央分隔栏从画面近处向远处延伸",
+    "离地约42米的高角度俯拍，兼顾中央护栏细节与完整街道横断面",
+    "离地约48米的近垂直俯拍，缺陷位于中央分隔带画面中央附近",
+    "从路口上空向下斜拍，显示中央栏杆与交叉道路、车道的关系",
+    "无人机从道路斜上方逆着护栏延伸方向拍摄，护栏宽大清晰而非远处细线",
+]
 
-def _text_pool():
-    # 40 × 30 = 1,200 short, distinct Chinese banner slogans.
-    return [f"{head} {tail}" for head in TEXT_PREFIXES for tail in TEXT_SUFFIXES]
+
+def _index(seq, task, axis_name, size):
+    """逐轴确定性均匀轮转，700条中每个维度都能覆盖所有选项。"""
+    raw = sha256(f"{task}|{axis_name}".encode("utf-8")).digest()
+    offset = int.from_bytes(raw[:4], "big") % size
+    step = int.from_bytes(raw[4:8], "big") % size or 1
+    while gcd(step, size) != 1:
+        step = (step + 1) % size or 1
+    return (seq * step + offset) % size
+
+
+def _pick(seq, task, name, values):
+    return values[_index(seq, task, name, len(values))]
+
+
+def _text_for(seq):
+    # 14个不同活动主题 × 50条完整自然短句 = 700条独立横幅文字。
+    return TEXTS[seq]
+
+
+def _make_people(seq):
+    return (
+        f"真实纪实风格的无人机航拍照片，{_pick(seq, 'people_banner', 'camera', PEOPLE_CAMERAS)}，"
+        f"无人机{_pick(seq, 'people_banner', 'altitude', PEOPLE_ALTITUDES)}。"
+        f"场景：{_pick(seq, 'people_banner', 'scene', PEOPLE_SCENES)}。"
+        f"画面主体是{_pick(seq, 'people_banner', 'group', PEOPLE_GROUPS)}，"
+        f"正在{_pick(seq, 'people_banner', 'action', PEOPLE_ACTIONS)}；"
+        f"人员站在{_pick(seq, 'people_banner', 'placement', PEOPLE_PLACEMENTS)}。"
+        f"他们共同展开一条{_pick(seq, 'people_banner', 'fabric', PEOPLE_FABRIC)}，"
+        f"颜色为{_pick(seq, 'people_banner', 'color', PEOPLE_BANNER_COLORS)}。"
+        f"布面上必须真实印有中文活动文字“{_pick(seq, 'people_banner', 'slogan', PEOPLE_TEXTS)}”，"
+        "文字属于布料印刷内容而非后期字幕、标牌或水印；能看出有字即可，不要求逐字清晰可读。"
+        "至少两个人的手明确抓住横幅边缘或端部，布面受力方向与手臂姿势合理；"
+        "人员不要整齐僵硬地排成阅兵队列，横幅不要漂浮、铺在地上或覆盖车道。"
+        f"现场可见与活动相符的场地细节；{_pick(seq, 'people_banner', 'light', LIGHTS)}，"
+        f"{_pick(seq, 'people_banner', 'weather', WEATHER)}。"
+        "人物比例真实，横幅整体和参与者均进入画面，允许自然褶皱、局部轻微遮挡和不同朝向；"
+        "每张采用不同的无人机方位、高度、倾斜角和主体落点，16:9横向画幅，真实航拍质感。"
+        "排除：地面平视特写、单纯人群合影、无人持握的空横幅、横幅上没有任何文字、横幅横跨开放车道、"
+        "高速公路场景、广告海报合成、水印、字幕、检测框、拼图。"
+    )
+
+
+def _make_text(seq):
+    return (
+        f"真实无人机航拍纪实照片，{_pick(seq, 'banner_text', 'camera', TEXT_CAMERA)}。"
+        f"活动场景为{_pick(seq, 'banner_text', 'scene', TEXT_SCENES)}。"
+        f"画面核心是一条大幅、完整、横向展开的长方形布质横幅，"
+        "横幅长度约为画面宽度的40%至65%，布面高度约占画面高度的12%至24%，"
+        "目标明显大于普通人员拉幅照片中的横幅，位于画面中央或三分线附近，四边尽量完整入镜。"
+        f"横幅展示方式：{_pick(seq, 'banner_text', 'display', TEXT_DISPLAYS)}。"
+        f"{_pick(seq, 'banner_text', 'group', TEXT_GROUPS)}；"
+        f"横幅位置：{_pick(seq, 'banner_text', 'position', TEXT_POSITIONS)}。"
+        f"布面颜色为{_pick(seq, 'banner_text', 'color', TEXT_COLORS)}，中央留出宽阔平整的印字区域。"
+        f"横幅上唯一的印刷文字必须逐字准确呈现为“{_text_for(seq)}”。"
+        "这是横幅布面上真实印刷的汉字，不是画面叠字；保留给定字符、顺序和空格，不增字、不漏字、不重复、不改写。"
+        "使用笔画清楚、字形端正、字号很大的简体中文黑体或粗体，文字横向排列、字距均匀、与底色高对比；"
+        "每个汉字的高度至少约占画面高度的4%，整句完整落在布面安全边界内。"
+        "布面朝向无人机镜头，透视角度温和，只有少量真实褶皱；手、树枝、支架、阴影和眩光都不能盖住字。"
+        "除横幅内容外，不出现其他可读文字、标语、店招特写或屏幕字幕。"
+        f"周边保留真实活动环境和合理尺度的人物；{_pick(seq, 'banner_text', 'light', LIGHTS)}，"
+        f"{_pick(seq, 'banner_text', 'weather', WEATHER)}，低空斜俯拍，16:9横向构图。"
+        "横幅必须处于庭院、广场、草坪、操场或步行活动区；绝不把布料铺在车道上、横跨机动车道路、覆盖街道或建筑立面。"
+        "排除：空白横幅、微小不可读文字、错乱假字、重复字、强烈透视、严重折叠、被人遮挡、路面巨幅横幅、"
+        "水印、UI、检测框、拼图。"
+    )
+
+
+def _make_guardrail(seq):
+    return (
+        f"真实城市道路无人机巡检照片，{_pick(seq, 'guardrail_damage', 'camera', MEDIAN_CAMERAS)}。"
+        f"场景为{_pick(seq, 'guardrail_damage', 'street', GUARDRAIL_STREETS)}。"
+        f"唯一主要检测目标是{_pick(seq, 'guardrail_damage', 'type', MEDIAN_TYPES)}，"
+        "它沿道路中心线设置，明确位于相反方向机动车道之间的中央分隔带或中央安全岛上；"
+        "画面中可同时辨认护栏左右两侧的车行道或对向车流。"
+        f"护栏结构损坏表现为：{_pick(seq, 'guardrail_damage', 'damage', MEDIAN_DAMAGE)}。"
+        f"缺陷范围：{_pick(seq, 'guardrail_damage', 'extent', MEDIAN_EXTENT)}。"
+        "破损必须是实体结构变化：弯曲、断裂、缺失、倾斜、连接脱开或碰撞凹陷；"
+        "立柱、横杆、连接点、底座及与中央安全岛的关系清楚，变形符合真实受力，不夸张扭成不可能形状。"
+        "中央护栏在画面中足够大，约占画面宽度的30%至60%，缺陷在画面中清楚可见；"
+        "同一护栏的完好段和破损段同时出现作为对照，车辆和树木不得遮住缺陷。"
+        f"{_pick(seq, 'guardrail_damage', 'context', MEDIAN_CONTEXT)}。"
+        "背景是普通城市或乡镇街道，可有店铺、住宅、公交站、行道树、路口、车辆和标线；"
+        "中高空俯拍保留街道环境，但镜头靠近目标，避免把护栏拍成远处细线。"
+        f"{_pick(seq, 'guardrail_damage', 'light', LIGHTS)}，{_pick(seq, 'guardrail_damage', 'weather', WEATHER)}，"
+        "自然色彩、真实材质、16:9横向构图。"
+        "严格排除：人行道边栏、路边护栏、路肩护栏、桥梁外侧栏杆、停车场栏杆、院墙围栏、"
+        "任何不在道路中央分隔带的护栏；高速公路、快速路、山路、事故碰撞瞬间、夸张碎片、文字、水印、检测框、拼图。"
+    )
+
 
 def _make(task):
     if task == "people_banner":
-        texts = _text_pool()
-        template = (
-            "Photorealistic documentary photograph from {camera}, with the drone {altitude}, {light}, {weather}. "
-            "The setting is {scene}. Show exactly {group} gathered naturally {position}. "
-            "They are visibly holding one long, broad cloth banner horizontally at chest height; "
-            "the banner is stretched between their hands, with two clearly held ends, realistic fabric and no unsupported floating cloth. "
-            "The banner is {color}, with large, visible Chinese wording printed on the cloth: “{text}”. "
-            "The wording must appear on the physical fabric, not as an overlay; keep the people, their visible grip on the banner, their arrangement, and the varied aerial viewpoint as the primary focus. {layout} "
-            "Keep every person on a plausible pedestrian surface such as a courtyard, lawn edge, plaza, field boundary or path; "
-            "do not place the group across an active vehicle lane. Show enough surrounding context to identify the event, with realistic body scale, "
-            "clear separation between people and natural shadows. Vary camera bearing, height, tilt and group placement across images. "
-            "No highway scene, no roadblock, no banner laid over a road, no close-up ground-level camera, no watermark, no captions, no detection boxes, no collage."
-        )
-        axes = [PEOPLE_CAMERAS, PEOPLE_ALTITUDES, LIGHTS, WEATHER, PEOPLE_SCENES, GROUPS, PEOPLE_POSITIONS, PEOPLE_BANNERS, PEOPLE_LAYOUTS, texts]
-        keys = ["camera", "altitude", "light", "weather", "scene", "group", "position", "color", "layout", "text"]
-    elif task == "banner_text":
-        texts = _text_pool()
-        template = (
-            "Photorealistic aerial event photograph from {camera}, {light}, {weather}. The scene is {scene}. "
-            "A group of {group} stands together on a safe pedestrian area and holds one large, long rectangular fabric banner by its two ends, "
-            "at chest height in front of the group. The banner is the dominant visual target, about 6 to 10 meters long and occupying 40 to 60 percent of the image width, "
-            "fully inside the event area, not stretched across, covering, blocking or lying on any road. People and their hand-to-banner contact are visible. "
-            "Use {color}, with a flat, taut central writing area and very large, evenly spaced Chinese print. "
-            "The ONLY wording on this banner is exactly: “{text}”. Reproduce every Chinese character accurately and in the same order, "
-            "with no missing, extra, repeated, invented or scrambled characters. The wording is different for each generated image. "
-            "Keep the banner face oriented toward the drone enough that the full phrase can be read; minimize folds, perspective distortion, "
-            "overlap, glare and shadows on the letters. The group is standing {position}; make the banner's position within the event area obvious from the surrounding context. Show a varied real event setting, "
-            "natural human proportions and a plausible drone perspective. No road-spanning banner, no giant fabric covering streets or buildings, "
-            "no empty banner, no tiny illegible lettering, no other readable signs, no watermark, no UI, no detection boxes, no collage."
-        )
-        axes = [TEXT_CAMERA, LIGHTS, WEATHER, TEXT_SCENES, TEXT_GROUPS, TEXT_POSITIONS, TEXT_COLORS, texts]
-        keys = ["camera", "light", "weather", "scene", "group", "position", "color", "text"]
-    else:
-        template = (
-            "Photorealistic close aerial infrastructure-inspection photograph, {camera}, {light}, {weather}. "
-            "The location is {street}. Focus on {rail}, which runs beside a visible curb and sidewalk and occupies roughly one third of the image; "
-            "the railing must be large enough to inspect, not a tiny distant line. Show {count}: {damage}. "
-            "Make the bent, broken, detached or misaligned metal parts and their supporting posts clearly visible from above. Nearby context: {context}. "
-            "Keep the remaining rail mostly intact so the defect locations have clear contrast. The scene is an ordinary urban or small-town local street, "
-            "with realistic storefronts, homes, trees, parked bicycles or cars as appropriate. The camera is a low-flying drone looking down at a slight angle, "
-            "close enough to show rail details while retaining street context. Natural scale, sharp documentary image, no people interacting with the damage. "
-            "No expressway, no freeway, no highway, no mountain pass, no rural highway, no crash, no vehicle impact, no dramatic debris, no text, "
-            "no watermark, no detection boxes, no collage."
-        )
-        axes = [GUARDRAIL_CAMERA, LIGHTS, WEATHER, GUARDRAIL_STREETS, GUARDRAIL_TYPES, GUARDRAIL_COUNTS, GUARDRAIL_DAMAGE, GUARDRAIL_CONTEXT]
-        keys = ["camera", "light", "weather", "street", "rail", "count", "damage", "context"]
-    total = prod(len(axis) for axis in axes)
-    prompts = []
-    for seq in range(PER_CLASS):
-        if task in ("people_banner", "banner_text"):
-            # Guarantee a different exact Chinese phrase in every banner image.
-            combo_total = prod(len(axis) for axis in axes[:-1])
-            index = ((2 * seq + 1) * combo_total) // (2 * PER_CLASS)
-            values = [None] * (len(axes) - 1)
-            for pos in range(len(axes) - 2, -1, -1):
-                values[pos] = axes[pos][index % len(axes[pos])]
-                index //= len(axes[pos])
-            values.append(texts[seq])
-        else:
-            index = ((2 * seq + 1) * total) // (2 * PER_CLASS)
-            values = [None] * len(axes)
-            for pos in range(len(axes) - 1, -1, -1):
-                values[pos] = axes[pos][index % len(axes[pos])]
-                index //= len(axes[pos])
-        prompts.append(template.format(**dict(zip(keys, values))))
-    if len(set(prompts)) != PER_CLASS:
-        raise ValueError(f"{task}: prompt combination contains duplicates")
-    return prompts
+        return [_make_people(i) for i in range(PER_CLASS)]
+    if task == "banner_text":
+        return [_make_text(i) for i in range(PER_CLASS)]
+    return [_make_guardrail(i) for i in range(PER_CLASS)]
+
 
 PROMPTS = {task: _make(task) for task in TASKS}
+
+if len(TEXTS) != PER_CLASS or len(set(TEXTS)) != PER_CLASS:
+    raise ValueError("横幅识别类必须有700条互不相同的文字内容")
+for _task, _prompts in PROMPTS.items():
+    if len(_prompts) != PER_CLASS or len(set(_prompts)) != PER_CLASS:
+        raise ValueError(f"{_task}: 提示词数不足或存在重复")

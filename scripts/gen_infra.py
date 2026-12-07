@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""data_infra 批量出图（Qwen-Image-2.1-Turbo，diffusers + torch_npu）
+"""三类城市目标批量文生图（Qwen-Image-2.1-Turbo，diffusers + torch_npu）
 
-提示词数据在 prompts/prompt_data_infra.py，设计依据《提示词设计.md》(v5)。
-与旧版本完全隔离：默认输出 data_infra/，**不写任何元数据**，
+提示词数据在 prompts/prompt_data_infra.py，结构参考《三类目标提示词设计.md》并明确修正护栏为道路中心分隔护栏。
+与旧版本完全隔离：默认输出 road_infra_text2image_nN/，**不写任何元数据**，
 断点续跑只看目标 PNG 是否已存在。
-小批量验证（--small）已冻结：验证已完成，只跑全量。
+按提示词矩阵分别运行三类任务；普通分辨率输出目录按每类数量隔离。
 
 用法：
     python scripts/gen_v3.py --dry-run               # 只看计划、配比与示例提示词（不加载模型）
-    python scripts/gen_v3.py                         # 全量：每类 1400 张 → data_infra/
+    python scripts/gen_infra.py --count 700          # 全量：每类700张
     python scripts/gen_v3.py --task A                # 只跑一类
     python scripts/gen_v3.py --seed-salt 2           # 质检淘汰后换种子补图
 
@@ -109,8 +109,7 @@ def build_plan(task=None, per_class=PD.PER_CLASS, salt=0):
             sys.exit(f"{tname} 提示词不足：{len(prompts)} < {per_class}")
         for seq, prompt in enumerate(prompts[:per_class], 1):
             plan.append({"task": tname, "prompt": prompt, "seed": _seed_of(prompt, salt),
-                         "id": f"{tname}_{seq:04d}", "ci": (seq - 1) % 12,
-                         "lane": "多场景道路环境"})
+                         "id": f"{tname}_{seq:04d}", "lane": "多场景多机位提示词组合"})
     return plan
 
 
@@ -122,16 +121,6 @@ def report(plan):
             continue
         print(f"\n== {tname}｜{PD.TASK_NAMES[tname]}：{len(items)} 张，"
               f"唯一提示词 {len({p['prompt'] for p in items})} 条")
-        grp = [0, 0, 0]
-        for p in items:
-            grp[0 if p["ci"] < 4 else (1 if p["ci"] < 8 else 2)] += 1
-        print(f"   机位：正俯视 {grp[0] / len(items):.0%}，斜俯视 {grp[1] / len(items):.0%}，"
-              f"远距离 {grp[2] / len(items):.0%}")
-        lanes = {}
-        for p in items:
-            lanes[p["lane"]] = lanes.get(p["lane"], 0) + 1
-        print("   位置：" + "，".join(f"{k} {v / len(items):.0%}"
-                                     for k, v in sorted(lanes.items(), key=lambda kv: -kv[1])))
 
 
 # ---------------------------------------------------------------- 模型
@@ -258,25 +247,24 @@ def guard_out_dir(path):
     两道判据：目录名以 dataset_ 开头；或目录里有旧链路的 metadata_shard*.jsonl。
     """
     if path.name.startswith("dataset_"):
-        sys.exit(f"拒绝写入 {path}：dataset_* 是旧版提示词的数据集，本脚本只写 data_infra*。"
-                 f"去掉 --out 用默认目录，或换一个 data_infra 开头的目录名。")
+        sys.exit(f"拒绝写入 {path}：dataset_* 是旧版提示词的数据集，本脚本只写 road_infra_text2image*。"
+                 f"去掉 --out 用默认目录，或使用 road_infra_text2image 开头的目录名。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：目录里有旧版 metadata_shard*.jsonl，属于上一版数据集。"
-                 f"去掉 --out 用默认目录，或换一个 data_infra 开头的目录名。")
+                 f"去掉 --out 用默认目录，或使用 road_infra_text2image 开头的目录名。")
 
 
 def main():
     ap = argparse.ArgumentParser(description="data_infra 批量出图（Qwen-Image-2.1-Turbo）")
     ap.add_argument("--model", default=default_model())
     ap.add_argument("--out", default=None,
-                    help="默认 /data_1/shixi/shixi_gaoang/outputs/data_infra（可用 DATA_ROOT 环境变量改根目录）；"
-                         "--count 非 1400 自动用 data_infra_nN"
+                    help="默认 /data_1/shixi/shixi_gaoang/outputs/road_infra_text2image_nN；"
+                         "--count 影响每类张数，默认700"
                          "（不读 OUT_DIR 环境变量，避免与旧版本混写）")
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--task", choices=PD.TASKS)
-    ap.add_argument("--count", type=int, default=PD.PER_CLASS, help="每类张数，默认 1400")
-    ap.add_argument("--small", action="store_true",
-                    help="已冻结：小批量验证已完成，直接跑全量；保留参数只为给出明确报错")
+    ap.add_argument("--count", type=int, default=PD.PER_CLASS, help="每类张数，默认700")
+    ap.add_argument("--small", action="store_true", help="兼容选项：小批量为每类50张")
     ap.add_argument("--limit", type=int, default=0, help="只跑计划里的前 N 张（调试用）")
     ap.add_argument("--num-shards", type=int, default=1)
     ap.add_argument("--shard", type=int, default=0)
