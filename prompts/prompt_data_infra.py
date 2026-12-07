@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Three aerial road-inspection text-to-image prompt sets (700 each)."""
+"""Diverse aerial text-to-image prompts for three road/community tasks."""
 from math import prod
 
 TASKS = ("people_banner", "banner_text", "guardrail_damage")
@@ -10,56 +10,175 @@ TASK_NAMES = {
 }
 PER_CLASS = 700
 
-CAMERAS = ["near-vertical nadir", "steep 78-degree downward", "high-altitude straight-down", "oblique 82-degree top-down"]
-ALTITUDES = ["45 m", "60 m", "80 m", "100 m", "120 m", "150 m", "180 m"]
-LIGHTS = ["soft overcast daylight", "clear morning sun", "late-afternoon long shadows", "bright diffuse midday", "thin cloud with gentle shadows"]
-WEATHERS = ["dry pavement", "damp pavement after a light shower", "slightly hazy air", "crisp clear air"]
-ROAD_TYPES = ["urban arterial", "suburban two-lane road", "rural county road", "expressway frontage road", "campus access road", "industrial park street", "mountain pass road"]
-SURFACES = ["dark asphalt", "pale worn asphalt", "concrete pavement", "patched grey asphalt", "red-tinted urban pavement"]
-SETTINGS = ["tree-lined blocks", "low-rise commercial district", "dense residential neighborhood", "open countryside", "industrial warehouses", "school campus edge", "riverside road", "mountain foothills", "construction detour", "small town market street"]
-VEHICLES = ["sparse cars", "a few parked cars", "light mixed traffic", "bicycles and a few cars", "one bus and several cars", "almost no traffic"]
+CAMERAS = ["near-vertical overhead drone view", "steep top-down oblique drone view", "high oblique aerial view looking down", "overhead drone photograph with a slight forward angle"]
+PEOPLE_CAMERAS = ["high-altitude near-vertical nadir view showing the group and event layout", "steep 80-degree overhead view from above the front of the group", "70-degree oblique drone view from the group's front-left", "70-degree oblique drone view from the group's front-right", "wide aerial view from directly above, with the group small in its surroundings", "diagonal top-down view showing the banner, people and event space", "drone view from above a courtyard corner, looking diagonally across the gathering", "high oblique view from above the lawn, showing people against the event setting", "straight-down drone photograph with clear spacing between people", "moderately high drone view looking down across the plaza and group", "broad overhead view with the group positioned off-center", "oblique overhead view from above and behind the group, with the banner visible"]
+PEOPLE_ALTITUDES = ["about 35 meters above ground", "about 50 meters above ground", "about 65 meters above ground", "about 80 meters above ground", "about 100 meters above ground"]
+LIGHTS = ["soft morning daylight", "bright overcast daylight", "clear afternoon sunlight with soft shadows", "late-afternoon warm daylight", "even diffuse daylight"]
+WEATHER = ["clear dry weather", "lightly overcast weather", "bright spring weather", "calm autumn weather"]
+
+PEOPLE_SCENES = [
+    "a primary-school playground during a school sports day", "a university campus courtyard during graduation week",
+    "a school entrance during a parent open day", "a community square during a neighborhood festival",
+    "a park lawn at a weekend family picnic", "a scenic park gathering before a group outing",
+    "a hilltop rest area where a hiking club has gathered", "a riverside picnic lawn during a club outing",
+    "an outdoor company team-building event on a grass field", "an assembly in the courtyard of a factory campus",
+    "a town cultural-center plaza during a public celebration", "a village basketball court during a local sports event",
+    "a public garden during a volunteer activity", "a campus entrance during a student welcome event",
+    "a broad pedestrian plaza before an outdoor meeting", "an outdoor charity event beside a community hall",
+    "a park amphitheater before a group performance", "a village harvest celebration in an open square",
+    "a school field during a science fair", "a botanical garden gathering for an organized tour",
+    "a neighborhood courtyard during a property-owner meeting", "a scenic overlook where a tour group has assembled",
+    "an outdoor book fair in a pedestrian plaza", "a sports-club gathering beside a playing field",
+]
+GROUPS = ["three adults", "four adults", "five adults", "six adults", "seven people", "eight people", "a mixed-age group of five", "four young adults", "six event participants", "five volunteers"]
+PEOPLE_BANNERS = ["red cloth", "white fabric with a red border", "yellow fabric", "blue fabric with light trim", "white cloth with dark trim", "green fabric", "red cloth with a narrow white edge"]
+PEOPLE_POSITIONS = [
+    "on the paved edge of the event courtyard", "on a broad plaza beside the gathering area",
+    "on the grass at the edge of the group activity", "beside, but not across, a pedestrian path",
+    "in the open area in front of the assembled group", "on a lawn beside the outdoor event",
+    "at the edge of the picnic or recreation area", "in a clear pedestrian area away from vehicle traffic",
+]
+PEOPLE_LAYOUTS = [
+    "The group forms a loose straight line, with people spaced naturally and each person gripping the banner with both hands or holding one end.",
+    "Two people hold the ends while the others support the lower edge; hands visibly connect to the cloth.",
+    "People stand behind the banner at chest height, facing the drone enough for their arrangement and the banner to be understood.",
+    "The banner is stretched horizontally between the group, held around chest height and not touching the ground.",
+]
+
+TEXT_PREFIXES = [
+    "校园运动会", "校园开放日", "欢迎新同学", "毕业季留念", "青春正当时", "社区邻里节", "志愿服务队", "文明实践日", "亲子运动会", "快乐读书节",
+    "春日郊游行", "秋日登山行", "徒步俱乐部", "户外拓展营", "团队建设日", "职工运动会", "年度工作会", "项目启动会", "开业庆典日", "文艺汇演场",
+    "公益宣传周", "环保行动日", "消防宣传月", "安全生产月", "乡村振兴路", "金秋丰收节", "欢迎各地友人", "校友返校日", "携手做公益", "健康生活节",
+    "社区文化节", "邻里联欢会", "少年足球赛", "校园艺术节", "亲近大自然", "快乐出发吧", "携手向未来", "团结一家亲", "运动快乐多", "相聚在此刻",
+]
+TEXT_SUFFIXES = [
+    "加油助威", "欢迎参与", "快乐同行", "共创佳绩", "携手同行", "梦想起航", "共筑美好", "一路欢笑", "共享欢乐", "再创辉煌",
+    "温暖同行", "绿色生活", "放飞梦想", "友谊长存", "乐享生活", "安全第一", "文明有礼", "幸福安康", "共创未来", "不负韶华",
+    "亲子同乐", "活力满满", "喜迎宾客", "共庆佳节", "奋勇争先", "健康快乐", "守护家园", "一路向阳", "精彩无限", "平安顺遂",
+]
+TEXT_SCENES = [
+    "a school sports field", "a university courtyard", "a community-center plaza", "a public park lawn",
+    "a scenic picnic site", "a hiking-club gathering point", "a pedestrian square during a festival",
+    "an outdoor meeting area", "a village cultural square", "a company campus courtyard",
+    "a school entrance plaza", "a riverside recreation lawn", "a botanical-garden event area",
+    "an outdoor charity gathering", "a neighborhood playground", "a town pedestrian street during a celebration",
+]
+TEXT_GROUPS = ["three to five event participants", "four adults", "five young people", "six volunteers", "a group of five family members", "a group of six visitors", "seven community members", "four event participants"]
+TEXT_POSITIONS = [
+    "at the edge of the event area, with the group behind it", "on a paved pedestrian area immediately in front of the group", "beside the gathering area, away from vehicle lanes",
+    "at the front of the assembled participants", "near the event entrance, clearly within the pedestrian space", "along the edge of the gathering plaza with people holding both ends",
+    "in an open courtyard or plaza, clear of vehicle lanes", "at the gathering point with the group standing directly behind it",
+]
+TEXT_COLORS = ["red fabric with large white characters", "white fabric with bold red characters", "yellow fabric with large black characters", "blue fabric with bright white characters", "green fabric with white characters", "white fabric with dark blue characters"]
+TEXT_CAMERA = ["a low-altitude drone at about 25 meters", "a drone about 35 meters above the event", "a drone about 45 meters above the gathering", "a slightly oblique drone view from about 55 meters"]
+
+GUARDRAIL_STREETS = [
+    "a compact city neighborhood street lined with small shops", "a residential street beside apartment blocks",
+    "a town-center street with storefronts and sidewalks", "a village main street beside homes and small businesses",
+    "a suburban local street near a school zone", "a narrow town street with curbside parking",
+    "a city street beside a public park", "a neighborhood road at a signalized intersection",
+    "a village street near a market square", "a local street beside a bus stop and shops",
+    "a residential road with mature street trees", "a small-town street near a clinic and community buildings",
+    "an urban street undergoing routine maintenance", "a neighborhood street beside a canal-side walkway",
+    "a town street near a pedestrian crossing", "a city block with mixed residential and commercial buildings",
+    "a village school frontage road", "a local road through a dense low-rise neighborhood",
+]
+GUARDRAIL_TYPES = [
+    "a waist-high metal pedestrian railing along the sidewalk", "a short steel barrier separating the sidewalk from traffic",
+    "a painted metal railing beside a neighborhood road", "a low metal divider at the edge of a town street",
+    "a pedestrian guardrail beside a school entrance", "a steel railing protecting a roadside drainage channel",
+    "a short bridge-side railing on a local street", "a metal divider along a compact urban median",
+    "a roadside railing beside a village footpath", "a low safety railing beside a bus stop",
+]
+GUARDRAIL_DAMAGE = [
+    "one section is bent outward and two posts lean", "a short rail segment is missing, leaving a clear gap",
+    "one joint is separated and the adjacent rail is twisted", "several bars are bent and unevenly spaced",
+    "two nearby sections are dented and misaligned", "one post is broken near its base and the rail sags",
+    "a short section is pushed down toward the curb", "three bars are visibly bent while the rest remains intact",
+    "a rail end is detached and angled away from the sidewalk", "multiple small deformations appear along one short stretch",
+    "one panel is cracked and displaced", "a damaged section has a bent top rail and tilted supports",
+]
+GUARDRAIL_COUNTS = ["one obvious damaged location", "two separate damaged locations a few meters apart", "three small damaged locations along the same street railing"]
+GUARDRAIL_CONTEXT = [
+    "intact railing continues before and after each damaged section", "the curb and sidewalk make the railing location easy to judge",
+    "nearby shopfronts and parked bicycles provide ordinary street context", "the surrounding street remains usable and undamaged",
+    "a pedestrian crossing is visible nearby", "the railing is clearly separate from any vehicle crash scene",
+    "show the rail posts, top bar, curb line and pavement texture clearly", "the damage is visually distinct from ordinary shadows and paint marks",
+]
+GUARDRAIL_CAMERA = ["a low-altitude drone view from about 25 meters", "a drone about 35 meters above the street", "a slightly oblique aerial view from about 45 meters", "a close overhead drone inspection view from about 55 meters"]
+
+def _text_pool():
+    # 40 × 30 = 1,200 short, distinct Chinese banner slogans.
+    return [f"{head} {tail}" for head in TEXT_PREFIXES for tail in TEXT_SUFFIXES]
 
 def _make(task):
-    prompts = []
     if task == "people_banner":
-        people = ["two adults", "three adults", "four adults", "five adults", "six adults", "a small group of seven people", "a mixed-age group of four", "three volunteers in reflective vests", "four people in everyday clothes", "five community volunteers"]
-        banner = ["a long bright-red horizontal fabric banner", "a white banner with a red border", "a yellow cloth banner", "a blue horizontal banner", "a white cloth banner with large red characters", "a red banner with a narrow white edge", "a pale-yellow banner with dark lettering"]
-        pose = ["holding it taut at chest height", "stretching it between both ends", "standing in a straight line while holding it", "holding it across the sidewalk", "pulling it horizontally beside the curb", "standing on both sides of the banner with visible hands gripping its ends"]
-        placements = ["on a broad sidewalk", "beside a road shoulder", "at a pedestrian plaza beside the road", "along a campus road", "on a market street sidewalk", "beside a rural road"]
-        details = ["The people are individually visible and clearly holding the same banner.", "Keep the group small in the wide aerial scene but distinguishable from pedestrians.", "The banner is the main target and forms a clear continuous horizontal strip.", "Show realistic body scale, separated silhouettes and natural cast shadows."]
-        template = ("Photorealistic high-altitude drone surveillance photograph, {camera} view from {altitude}, {light}. The scene shows a {road_type} through {setting}, {surface}, {weather}, {vehicles}. At the roadside, exactly {people} are holding {banner} {pose}, {placement}. {detail} Include sidewalks, curb lines, lane markings and surrounding context in a coherent broad scene. Natural perspective, realistic scale, crisp documentary image. No close-up camera, no ground-level view, no text overlay, no watermark, no UI, no bounding boxes, no collage.")
-        axes = [CAMERAS, ALTITUDES, LIGHTS, ROAD_TYPES, SETTINGS, SURFACES, WEATHERS, VEHICLES, placements, people, banner, pose, details]
-        keys = ["camera", "altitude", "light", "road_type", "setting", "surface", "weather", "vehicles", "placement", "people", "banner", "pose", "detail"]
+        template = (
+            "Photorealistic documentary photograph from {camera}, with the drone {altitude}, {light}, {weather}. "
+            "The setting is {scene}. Show exactly {group} gathered naturally {position}. "
+            "They are visibly holding one long, broad cloth banner horizontally at chest height; "
+            "the banner is stretched between their hands, with two clearly held ends, realistic fabric and no unsupported floating cloth. "
+            "The banner is {color}; it may be plain or carry ordinary event lettering, but readable text is incidental and is not required. "
+            "Prioritize the people, their visible grip on the banner, their arrangement, and the varied aerial viewpoint. {layout} "
+            "Keep every person on a plausible pedestrian surface such as a courtyard, lawn edge, plaza, field boundary or path; "
+            "do not place the group across an active vehicle lane. Show enough surrounding context to identify the event, with realistic body scale, "
+            "clear separation between people and natural shadows. Vary camera bearing, height, tilt and group placement across images. "
+            "No highway scene, no roadblock, no banner laid over a road, no close-up ground-level camera, no watermark, no captions, no detection boxes, no collage."
+        )
+        axes = [PEOPLE_CAMERAS, PEOPLE_ALTITUDES, LIGHTS, WEATHER, PEOPLE_SCENES, GROUPS, PEOPLE_POSITIONS, PEOPLE_BANNERS, PEOPLE_LAYOUTS]
+        keys = ["camera", "altitude", "light", "weather", "scene", "group", "position", "color", "layout"]
     elif task == "banner_text":
-        # Keep generated Chinese wording short, literal, high-contrast, and explicitly exact.
-        texts = ["前方施工 注意安全", "文明出行 平安回家", "减速慢行 礼让行人", "道路施工 请绕行", "社区活动 欢迎参与", "消防安全 人人有责", "交通安全 警钟长鸣", "欢迎回家 平安相伴", "乡村振兴 共建家园", "保护环境 从我做起", "安全生产 责任重于泰山", "学校周边 减速慢行", "道路封闭 请按指示通行", "庆祝丰收 欢迎光临", "志愿服务 温暖同行", "平安社区 你我共建", "修路施工 请注意避让", "珍爱生命 远离事故", "欢迎游客 文明游览", "团结互助 共创美好生活", "临时停车 请勿占道", "抗洪救灾 众志成城", "全民健身 快乐同行", "守护家园 共筑平安", "垃圾分类 人人参与", "安全第一 预防为主", "欢迎新同学 一路向阳", "谨慎驾驶 安全到家", "保护河流 人人有责", "文明城市 你我共建"]
-        colors = ["red cloth with large white Chinese characters", "white cloth with bold red Chinese characters", "yellow cloth with large black Chinese characters", "blue cloth with bold white Chinese characters", "green cloth with white Chinese characters", "white cloth with dark-blue Chinese characters"]
-        layouts = ["one centered line", "two balanced lines", "two short lines with generous spacing", "one line with a clear central gap between phrases"]
-        fonts = ["bold sans-serif Chinese print", "thick hand-painted Chinese lettering", "clear block-style Chinese characters", "high-contrast brush-style Chinese characters"]
-        placements = ["above a sidewalk", "along a roadside fence", "across a campus entrance", "beside a rural road", "at a neighborhood street corner", "along a market street"]
-        template = ("Photorealistic high-altitude drone photograph, {camera} downward view from {altitude}, {light}. The scene shows a {road_type} in {setting}, {surface}, {weather}, {vehicles}. A single long horizontal cloth banner is clearly visible {placement}; banner color and lettering: {color}. The banner must display exactly this Chinese wording, with every character correct and in this order: “{text}”. Render the quoted wording as large, clean, legible Chinese characters in {font}, arranged in {layout}; do not translate, paraphrase, add, omit, repeat, or garble characters. Keep the banner broad, taut, front-facing enough to read from the aerial view, with strong text-to-fabric contrast. Realistic cloth folds are subtle and must not distort any character. Wide contextual scene, accurate overhead scale, documentary aerial image. No other readable text, no captions, watermark, UI, boxes or collage.")
-        axes = [CAMERAS, ALTITUDES, LIGHTS, ROAD_TYPES, SETTINGS, SURFACES, WEATHERS, VEHICLES, placements, colors, texts, fonts, layouts]
-        keys = ["camera", "altitude", "light", "road_type", "setting", "surface", "weather", "vehicles", "placement", "color", "text", "font", "layout"]
+        texts = _text_pool()
+        template = (
+            "Photorealistic aerial event photograph from {camera}, {light}, {weather}. The scene is {scene}. "
+            "A group of {group} stands together on a safe pedestrian area and holds one large, long rectangular fabric banner by its two ends, "
+            "at chest height in front of the group. The banner is the dominant visual target, about 6 to 10 meters long and occupying 40 to 60 percent of the image width, "
+            "fully inside the event area, not stretched across, covering, blocking or lying on any road. People and their hand-to-banner contact are visible. "
+            "Use {color}, with a flat, taut central writing area and very large, evenly spaced Chinese print. "
+            "The ONLY wording on this banner is exactly: “{text}”. Reproduce every Chinese character accurately and in the same order, "
+            "with no missing, extra, repeated, invented or scrambled characters. The wording is different for each generated image. "
+            "Keep the banner face oriented toward the drone enough that the full phrase can be read; minimize folds, perspective distortion, "
+            "overlap, glare and shadows on the letters. The group is standing {position}; make the banner's position within the event area obvious from the surrounding context. Show a varied real event setting, "
+            "natural human proportions and a plausible drone perspective. No road-spanning banner, no giant fabric covering streets or buildings, "
+            "no empty banner, no tiny illegible lettering, no other readable signs, no watermark, no UI, no detection boxes, no collage."
+        )
+        axes = [TEXT_CAMERA, LIGHTS, WEATHER, TEXT_SCENES, TEXT_GROUPS, TEXT_POSITIONS, TEXT_COLORS, texts]
+        keys = ["camera", "light", "weather", "scene", "group", "position", "color", "text"]
     else:
-        barriers = ["metal W-beam guardrail", "galvanized steel roadside barrier", "white-painted steel guardrail", "concrete roadside safety barrier", "double-wave steel crash barrier"]
-        damage = ["one short section is visibly bent outward", "a localized impact has crumpled two rail segments", "one rail is detached at a joint and hangs slightly", "a short section is buckled with a clear gap", "one post is tilted and the rail above it is deformed", "a small section is twisted downward", "two adjacent posts lean with the rail misaligned", "one end section is fractured and displaced"]
-        positions = ["on the outer shoulder", "along the road edge", "at the outside of a curve", "beside a bridge approach", "on a divided highway shoulder", "along a rural roadside", "next to a steep embankment", "beside an urban arterial"]
-        surroundings = ["with intact rail continuing on both sides", "with lane markings and shoulder clearly visible", "with a few vehicles far away", "beside a drainage ditch", "with trees beyond the road", "beside a rocky slope", "near a concrete bridge parapet", "with a narrow grassy verge"]
-        scale = ["small and localized relative to the long intact barrier", "clearly visible from above without enlarging the scene", "limited to a few meters of rail", "a single damaged spot with no widespread destruction"]
-        template = ("Photorealistic high-altitude drone road-inspection image, {camera} downward view from {altitude}, {light}. The scene shows a {road_type} through {setting}, with {surface}, {weather}, {vehicles}. A {barrier} runs {position}; exactly one localized damaged section is visible: {damage}. The damage is {scale}. Nearby features include {surrounding}. Show the barrier alignment, road edge, lane markings and nearby terrain so the defect can be located. Intact barrier segments remain straight and connected beyond the defect. Realistic material, construction details, aerial perspective and natural shadows. No crash scene, no flames, no debris field, no text, watermark, UI, bounding boxes or collage.")
-        axes = [CAMERAS, ALTITUDES, LIGHTS, ROAD_TYPES, SETTINGS, SURFACES, WEATHERS, VEHICLES, positions, barriers, damage, scale, surroundings]
-        keys = ["camera", "altitude", "light", "road_type", "setting", "surface", "weather", "vehicles", "position", "barrier", "damage", "scale", "surrounding"]
+        template = (
+            "Photorealistic close aerial infrastructure-inspection photograph, {camera}, {light}, {weather}. "
+            "The location is {street}. Focus on {rail}, which runs beside a visible curb and sidewalk and occupies roughly one third of the image; "
+            "the railing must be large enough to inspect, not a tiny distant line. Show {count}: {damage}. "
+            "Make the bent, broken, detached or misaligned metal parts and their supporting posts clearly visible from above. Nearby context: {context}. "
+            "Keep the remaining rail mostly intact so the defect locations have clear contrast. The scene is an ordinary urban or small-town local street, "
+            "with realistic storefronts, homes, trees, parked bicycles or cars as appropriate. The camera is a low-flying drone looking down at a slight angle, "
+            "close enough to show rail details while retaining street context. Natural scale, sharp documentary image, no people interacting with the damage. "
+            "No expressway, no freeway, no highway, no mountain pass, no rural highway, no crash, no vehicle impact, no dramatic debris, no text, "
+            "no watermark, no detection boxes, no collage."
+        )
+        axes = [GUARDRAIL_CAMERA, LIGHTS, WEATHER, GUARDRAIL_STREETS, GUARDRAIL_TYPES, GUARDRAIL_COUNTS, GUARDRAIL_DAMAGE, GUARDRAIL_CONTEXT]
+        keys = ["camera", "light", "weather", "street", "rail", "count", "damage", "context"]
     total = prod(len(axis) for axis in axes)
-    # Evenly spread 700 unique combinations across the complete Cartesian space;
-    # taking the first product() rows would leave many scene axes unchanged.
+    prompts = []
     for seq in range(PER_CLASS):
-        index = ((2 * seq + 1) * total) // (2 * PER_CLASS)
-        values = [None] * len(axes)
-        for pos in range(len(axes) - 1, -1, -1):
-            values[pos] = axes[pos][index % len(axes[pos])]
-            index //= len(axes[pos])
-        prompt = template.format(**dict(zip(keys, values)))
-        prompts.append(prompt)
+        if task == "banner_text":
+            # Guarantee a different exact Chinese phrase in every one of the 700 images.
+            combo_total = prod(len(axis) for axis in axes[:-1])
+            index = ((2 * seq + 1) * combo_total) // (2 * PER_CLASS)
+            values = [None] * (len(axes) - 1)
+            for pos in range(len(axes) - 2, -1, -1):
+                values[pos] = axes[pos][index % len(axes[pos])]
+                index //= len(axes[pos])
+            values.append(texts[seq])
+        else:
+            index = ((2 * seq + 1) * total) // (2 * PER_CLASS)
+            values = [None] * len(axes)
+            for pos in range(len(axes) - 1, -1, -1):
+                values[pos] = axes[pos][index % len(axes[pos])]
+                index //= len(axes[pos])
+        prompts.append(template.format(**dict(zip(keys, values))))
+    if len(set(prompts)) != PER_CLASS:
+        raise ValueError(f"{task}: prompt combination contains duplicates")
     return prompts
 
 PROMPTS = {task: _make(task) for task in TASKS}
