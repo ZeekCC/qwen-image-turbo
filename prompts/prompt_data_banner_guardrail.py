@@ -8,8 +8,9 @@
 因此同一份数据文件永远得到同一批互不重复的提示词，服务器与本地结果一致。
 
 三类任务：
-    people_banner     人员拉横幅检测（高空俯视、距离远、有人拉横幅、文字不求逐字可读）
-    banner_text       横幅及横幅文字识别（视角更近、文字可读、固定或手持，700 条文案互不相同）
+    people_banner     人员拉横幅检测（离地约 50~70 米高空俯视、有人拉横幅、横幅与文字在画面中较小）
+    banner_text       横幅及横幅文字识别（离地约 60~80 米高空俯视、机位与横幅固定位置相互独立、
+                      文字可读，700 条文案互不相同）
     guardrail_damage  道路护栏破损检测（斜向穿插 / 正对交叉视角，单处与多处破损各占一半）
 """
 
@@ -60,10 +61,12 @@ PEOPLE_SCENES = [
 ]
 PEOPLE_GROUPS = ["两名身穿日常便装的行人", "两名工作人员", "三名人员"]
 PEOPLE_CAMERAS = [
-    "无人机高空大倾角俯视航拍，无人机距离地面较高，画面视野开阔",
-    "无人机高空俯拍视角，高度较高，呈倾斜鸟瞰构图",
-    "高空无人机俯视镜头，距离地面较远，俯瞰整片区域",
+    "无人机位于横幅侧前上方的高空斜俯视航拍",
+    "无人机位于人员正前上方的高空斜俯拍",
+    "无人机位于场地上空的高空斜向下俯拍",
 ]
+PEOPLE_ALTITUDES = ["离地约50米", "离地约60米", "离地约70米"]
+PEOPLE_PITCHES = ["俯角约45度", "俯角约50度", "俯角约55度", "俯角约60度"]
 
 # ---------------------------------------------------------------- 第二类
 
@@ -94,10 +97,12 @@ TEXT_MODES = ["tree_rail", "wall_bridge", "hold_stand"]
 TEXT_LENGTHS = ["约3.5米", "约4米", "约4.5米", "约5米"]
 TEXT_HEIGHTS = ["约0.75米", "约0.8米", "约0.9米"]
 TEXT_CAMERAS = [
-    "无人机中低空俯拍视角，距离地面较近，画面清晰聚焦于横幅",
-    "无人机近距离斜俯拍视角，较近距离拍摄横幅主体与表面字迹",
-    "无人机低空斜向下拍摄，距离较近，横幅在画面中占据清晰可见区域",
+    "无人机位于横幅斜前上方的高空俯拍",
+    "无人机位于横幅正前上方的高空斜俯拍",
+    "无人机位于横幅侧上方的高空向下俯拍",
 ]
+TEXT_ALTITUDES = ["离地约60米", "离地约70米", "离地约80米"]
+TEXT_PITCHES = ["俯角约50度", "俯角约55度", "俯角约60度", "俯角约65度", "俯角约70度"]
 # 第二类文案相对第一类错开 17 条，避免两类横幅文字一一对应
 TEXT_OFFSET = 17
 
@@ -230,18 +235,23 @@ def _hash01(text):
 # ---------------------------------------------------------------- 三类模板
 
 def _make_people(seq):
-    """人员拉横幅：高空俯视、距离远、有人双手拉横幅、文字不求逐字可读。"""
+    """人员拉横幅：高空俯视、有人双手拉横幅、横幅与文字在画面中较小。"""
     text = TEXTS[seq % len(TEXTS)]
     return (
-        f"{_pick(seq, 'people_banner', 'camera', PEOPLE_CAMERAS)}。"
+        f"{_pick(seq, 'people_banner', 'camera', PEOPLE_CAMERAS)}，"
+        f"{_pick(seq, 'people_banner', 'altitude', PEOPLE_ALTITUDES)}，"
+        f"{_pick(seq, 'people_banner', 'pitch', PEOPLE_PITCHES)}，画面视野开阔。"
         f"在{_pick(seq, 'people_banner', 'scene', PEOPLE_SCENES)}上，"
         f"{_pick(seq, 'people_banner', 'group', PEOPLE_GROUPS)}正双手拉着一条"
         f"长{_pick(seq, 'people_banner', 'length', BANNER_LENGTHS)}、"
         f"宽{_pick(seq, 'people_banner', 'height', BANNER_HEIGHTS)}的"
         f"{_pick(seq, 'people_banner', 'color', BANNER_COLORS)}布质横幅，"
         f"横幅上有印刷文字“{text}”，布面带有自然风吹褶皱。"
-        f"周围环境包含车辆、树木、路面、建筑或行人，"
+        "横幅整体在画面中较小，长度约占画面宽度的25%至35%，不横贯整幅画面；"
+        "文字随之较小，单个汉字高度约占画面高度的1.5%至2.5%，能看出有字即可；"
+        "横幅和人员四周保留充足的地面与周围环境，包含车辆、树木、路面、建筑或行人，"
         f"{_pick(seq, 'people_banner', 'light', LIGHTS)}，真实无人机航拍画质，干净无水印。"
+        "排除：地面平视拍摄、近距离特写、横幅横贯或铺满画面、水印。"
     )
 
 
@@ -258,17 +268,24 @@ def _mount_desc(seq, mode):
 
 
 def _make_text(seq):
-    """横幅及文字识别：视角更近、文字清晰可读、固定或手持，每条文案互不相同。"""
+    """横幅及文字识别：高空俯视、机位与横幅固定位置相互独立、文字清晰可读。"""
     text = TEXTS[(seq + TEXT_OFFSET) % len(TEXTS)]
     mode = _pick(seq, "banner_text", "mode", TEXT_MODES)
     return (
-        f"{_pick(seq, 'banner_text', 'camera', TEXT_CAMERAS)}。"
+        f"{_pick(seq, 'banner_text', 'camera', TEXT_CAMERAS)}，"
+        f"{_pick(seq, 'banner_text', 'altitude', TEXT_ALTITUDES)}，"
+        f"{_pick(seq, 'banner_text', 'pitch', TEXT_PITCHES)}，镜头从高空向下俯拍横幅。"
+        "无人机机位与横幅固定位置相互独立：无论横幅绑在树干、护栏、墙面还是由人手持，"
+        "无人机都始终位于横幅上方的高空向下俯拍，不下降到地面平视或长焦特写。"
         f"一条长{_pick(seq, 'banner_text', 'length', TEXT_LENGTHS)}、"
         f"高{_pick(seq, 'banner_text', 'height', TEXT_HEIGHTS)}的"
         f"{_pick(seq, 'banner_text', 'color', BANNER_COLORS)}横幅{_mount_desc(seq, mode)}，"
         f"横幅上印有清晰工整的文字“{text}”，字体端正、对比度自然，可见布料纹理与轻微折痕。"
+        "横幅长度约占画面宽度的30%至40%，四边完整入镜、不铺满画面；"
+        "单个汉字高度约占画面高度的2.5%至3.5%，文字仍清晰可读。"
         f"背景包含周围建筑、绿植、道路或设施，"
         f"{_pick(seq, 'banner_text', 'light', LIGHTS)}，高清真实航拍照片，干净无水印。"
+        "排除：地面平视拍摄、站在地面的长焦特写、横幅铺满画面、水印。"
     )
 
 
