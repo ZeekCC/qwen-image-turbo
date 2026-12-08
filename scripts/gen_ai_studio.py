@@ -171,8 +171,9 @@ def probe_free_hbm_gb():
     """**加载权重之前**的空闲显存（GB）；无 NPU 或读不到返回 None。
 
     时点是关键：加载后我们自己的权重占约 30GB，干净卡也只剩约 21GB，
-    按加载后的数判"显存不足"会永远误触发 tiling。加载前干净卡空闲约 51.6GB，
-    阈值取 46GB：只有卡上确实有别人的任务（已用 >5.6GB）才降级 tiling。
+    按加载后的数判"显存不足"会永远误触发 tiling。本任务只渲染 1920×1088（约 2.1MP），
+    峰值明显低于按 2K（4.2MP）标定的 46GB 阈值，因此这里取 40GB：
+    只有卡上确实有别人较大任务时才降级 tiling；真 OOM 时生成处还会自动开 tiling 重试。
     """
     try:
         import torch
@@ -184,6 +185,18 @@ def probe_free_hbm_gb():
         return free_b / 1024**3
     except Exception:
         return None
+
+
+def mem_note():
+    """每张图后的显存附注：本进程峰值分配与设备空闲（GB），用于实测标定阈值。"""
+    try:
+        import torch
+        import torch_npu  # noqa: F401
+        peak = torch.npu.max_memory_allocated() / 1024**3
+        free_b, _ = torch.npu.mem_get_info()
+        return f" 峰值分配{peak:.1f}GB 设备空闲{free_b / 1024**3:.1f}GB"
+    except Exception:
+        return ""
 
 
 # ---------------------------------------------------------------- 导出（1920×1088 裁剪为 1920×1080）
@@ -276,9 +289,9 @@ def main():
     pre_tiling = bool(args.vae_tiling)
     if not pre_tiling:
         free_gb = probe_free_hbm_gb()
-        if free_gb is not None and free_gb < 46:
+        if free_gb is not None and free_gb < 40:
             pre_tiling = True
-            print(f"加载前空闲显存 {free_gb:.0f}GB < 46GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
+            print(f"加载前空闲显存 {free_gb:.0f}GB < 40GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
 
     pipe, torch = load_pipeline(args.model, args.device, pre_tiling, args.tile_size)
     extra = call_kwargs(pipe)
@@ -353,7 +366,7 @@ def main():
         avg = (time.time() - started) / ok
         eta = avg * (len(plan) - idx)
         print(f'[{idx}/{len(plan)}] {item["id"]} {time.time() - t0:.1f}s '
-              f'平均{avg:.1f}s 预计剩余{eta / 60:.0f}min', flush=True)
+              f'平均{avg:.1f}s 预计剩余{eta / 60:.0f}min{mem_note()}', flush=True)
 
     print(f"结束：成功 {ok} 张，跳过已存在 {skip} 张，失败 {fail} 张 → {out_root}")
 
