@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""AI Studio 五类无人机文生图（Qwen-Image-2.1-Turbo，diffusers + torch_npu）
+
+提示词数据在 prompts/prompt_data_ai_studio.py（模板与变量池原样取自 ai_studio_code.txt）：
+钢刨花 200、森林空地 200、水面油花 400、高空作业佩戴安全带 250、高空作业未佩戴安全带 250、
+水面垃圾 600，合计 1900 张。默认输出 outputs/data_ai_studio/，**不写任何元数据**，
+断点续跑只看目标 PNG 是否已存在。
+
+分辨率按需求直接以 1920×1088 渲染（尺寸需对齐 32），再裁去上下各 4 行得到 1920×1080，
+不做 2K 渲染 + 下采样；全程 bf16（含 VAE），VAE 解码 OOM 时自动开 tiling 并重试同一张；
+不传 steps / cfg，保持权重烘焙的 8 步调度与 CFG=1。
+
+用法：
+    python scripts/gen_ai_studio.py --dry-run    # 只看计划与示例提示词（不加载模型）
+    python scripts/gen_ai_studio.py --small      # 小批量：每类 10 张，共 60 张 → data_ai_studio_n10/
+    python scripts/gen_ai_studio.py              # 全量：按 JSON 的 count，共 1900 张
+    python scripts/gen_ai_studio.py --task water_oil
+    python scripts/gen_ai_studio.py --seed-salt 2   # 质检淘汰后换种子补图
+
+多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
+    bash scripts/run_ai_studio.sh --small
+
+--dynamic 队列认领模式（run_ai_studio.sh 内部使用，也可手动多开）：
+    遍历完整计划，每张图三态：.png 已存在 → 跳过；.lck 存在 → 他人在跑 → 跳过；
+    否则原子抢锁 → 生成 → 临时文件 rename 成 PNG → 删锁。失败写 .fail 标记；
+    连续 OOM 超过 --max-oom 次以退出码 42 退出，让 supervisor 换一张显存充裕的卡。
+"""
+
+import argparse
+import hashlib
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from env_local import data_root, default_model, load_env_local  # noqa: E402
+from prompts import prompt_data_ai_studio as PD  # noqa: E402
+
+load_env_local()
+
+RENDER_SIZE = (1920, 1088)  # Qwen 尺寸需对齐 32；裁上下各 4 行
+FINAL_SIZE = (1920, 1080)
+
+
+# ---------------------------------------------------------------- 计划展开
+
+def _seed_of(*parts):
+    raw = "|".join(str(p) for p in parts).encode("utf-8")
+    return int(hashlib.sha256(raw).hexdigest()[:12], 16)
+
+
+def counts_for(small, count):
+    """每类张数：--small 固定 10；--count 统一覆盖；默认取 JSON 的 count。"""
+    if small:
+        return {task: PD.SMALL_COUNT for task in PD.TASKS}
+    if count:
+        return {task: count for task in PD.TASKS}
+    return dict(PD.COUNTS)
+
+
+def build_plan(task=None, counts=None, salt=0):
+    """每类取前 N 条独立提示词；文件编号与种子稳定，支持续跑和补图。"""
+    counts = counts or dict(PD.COUNTS)
+    plan = []
+    for tname in PD.TASKS:
+        if task and tname != task:
+            continue
+        try:
+            prompts = PD.build_prompts(tname, counts[tname])
+        except ValueError as exc:
+            sys.exit(str(exc))
+        for seq, prompt in enumerate(prompts, 1):
+            plan.append({"task": tname, "prompt": prompt, "seed": _seed_of(prompt, salt),
+                         "id": f"{tname}_{seq:04d}"})
+    return plan
+
+
+def report(plan):
+    """打印每类张数与唯一提示词数量。"""
+    for tname in PD.TASKS:
+        items = [p for p in plan if p["task"] == tname]
+        if not items:
+            continue
+        print(f"\n== {tname}｜{PD.TASK_NAMES[tname]}：{len(items)} 张，"
+              f"唯一提示词 {len({p['prompt'] for p in items})} 条")
+
+
+# ---------------------------------------------------------------- 模型
+
+def enable_vae_tiling(pipe, tile_size=1024):
+    """AutoencoderKL 收 tile_sample_min_size，AutoencoderKLQwenImage21 不收参数，依次尝试。"""
+    vae = getattr(pipe, "vae", None)
+    if vae is None:
+        return False
+    for kwargs in ({"tile_sample_min_size": tile_size}, {}):
+        try:
+            vae.enable_tiling(**kwargs)
+        except TypeError:
+            continue
+        except Exception as exc:
+            print(f"VAE tiling 开启失败：{exc}")
+            continue
+        return True
+    return False
+
+
+def load_pipeline(model, device, vae_tiling, tile_size):
+    import torch
+    try:
+        import torch_npu  # noqa: F401
+    except ImportError:
+        if device.startswith("npu"):
+            sys.exit("当前 python 没有 torch_npu，无法用 NPU")
+
+    try:
+        from diffusers import QwenImage21Pipeline
+    except ImportError as exc:
+        sys.exit(f"diffusers 里没有 QwenImage21Pipeline（{exc}），需要源码版 diffusers")
+
+    try:  # 新版 diffusers 用 dtype，旧版用 torch_dtype
+        pipe = QwenImage21Pipeline.from_pretrained(model, dtype=torch.bfloat16)
+    except TypeError:
+        pipe = QwenImage21Pipeline.from_pretrained(model, torch_dtype=torch.bfloat16)
+    pipe = pipe.to(device)
+    pipe.set_progress_bar_config(disable=True)
+
+    # 昇腾 NPU 兼容：RoPE 的 complex64 索引搬到 CPU（DT_COMPLEX64 不支持）
+    from npu_patches import apply_npu_patches
+    apply_npu_patches(pipe)
+
+    try:  # VAE 解码一律 bf16（fp16 会溢出出条带）
+        pipe.vae.to(torch.bfloat16)
+    except Exception:
+        pass
+    if vae_tiling:
+        enable_vae_tiling(pipe, tile_size)
+    return pipe, torch
+
+
+def is_oom(exc):
+    """宽松匹配：昇腾 OOM 常见 'Out of memory' / 'HBM has not enough space' / 'failed to alloc'。
+
+    误判的代价只是开 tiling 重试一次；漏判的代价是绕过换卡逻辑、整批失败。
+    """
+    text = f"{type(exc).__name__} {exc}".lower()
+    return ("outofmemory" in text.replace(" ", "")
+            or "out of memory" in text
+            or ("hbm" in text and "not enough" in text)
+            or "failed to alloc" in text)
+
+
+def call_kwargs(pipe):
+    """pipeline 支持就打开 KV cache（省文本编码时间）；不传 steps / cfg。"""
+    import inspect
+    if "use_kv_cache" in inspect.signature(pipe.__call__).parameters:
+        return {"use_kv_cache": True}
+    return {}
+
+
+def generate(pipe, torch, item, extra):
+    """不传 steps / cfg：保持权重烘焙的 8 步调度与 CFG=1。"""
+    gen = torch.Generator(device="cpu").manual_seed(item["seed"])
+    return pipe(prompt=item["prompt"], width=RENDER_SIZE[0], height=RENDER_SIZE[1],
+                generator=gen, **extra).images[0]
+
+
+def probe_free_hbm_gb():
+    """**加载权重之前**的空闲显存（GB）；无 NPU 或读不到返回 None。
+
+    时点是关键：加载后我们自己的权重占约 30GB，干净卡也只剩约 21GB，
+    按加载后的数判"显存不足"会永远误触发 tiling。加载前干净卡空闲约 51.6GB，
+    阈值取 46GB：只有卡上确实有别人的任务（已用 >5.6GB）才降级 tiling。
+    """
+    try:
+        import torch
+        import torch_npu  # noqa: F401
+    except ImportError:
+        return None
+    try:
+        free_b, _ = torch.npu.mem_get_info()
+        return free_b / 1024**3
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- 导出（1920×1088 裁剪为 1920×1080）
+
+def export_native_image(image):
+    """原生 1920×1088 结果仅裁去上下各 4 行，不缩放；裁后做轻量锐化。"""
+    from PIL import Image, ImageFilter
+
+    if image.size != RENDER_SIZE:
+        raise ValueError(f"模型返回尺寸 {image.size}，预期 {RENDER_SIZE}")
+    image = image.convert("RGB")
+    top = (RENDER_SIZE[1] - FINAL_SIZE[1]) // 2
+    image = image.crop((0, top, FINAL_SIZE[0], top + FINAL_SIZE[1]))
+    return image.filter(ImageFilter.UnsharpMask(radius=1.0, percent=60, threshold=3))
+
+
+# ---------------------------------------------------------------- 主流程
+
+def guard_out_dir(path):
+    """本任务必须与既有数据集隔离，避免新旧提示词的图混在一起。"""
+    blocked = ("dataset_", "data_v3", "data_second_batch", "data_banner_guardrail")
+    if any(part.startswith(blocked) for part in path.parts):
+        sys.exit(f"拒绝写入 {path}：本任务只写 data_ai_studio* 目录。")
+    if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
+        sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="AI Studio 五类无人机文生图（Qwen-Image-2.1-Turbo）")
+    ap.add_argument("--model", default=default_model())
+    ap.add_argument("--out", default=None,
+                    help="默认 $DATA_ROOT/outputs/data_ai_studio；--small / --count 时用 data_ai_studio_nN")
+    ap.add_argument("--device", default="npu:0")
+    ap.add_argument("--task", choices=PD.TASKS)
+    ap.add_argument("--small", action="store_true", help=f"小批量：每类 {PD.SMALL_COUNT} 张，输出到独立目录")
+    ap.add_argument("--count", type=int, default=0, help="统一覆盖每类张数（默认按 JSON 的 count）")
+    ap.add_argument("--limit", type=int, default=0, help="只跑计划里的前 N 张（调试用）")
+    ap.add_argument("--num-shards", type=int, default=1)
+    ap.add_argument("--shard", type=int, default=0)
+    ap.add_argument("--seed-salt", type=int, default=0, help="质检淘汰补图时换种子")
+    ap.add_argument("--vae-tiling", action="store_true", help="显存不够时才开，接缝会变网格条纹")
+    ap.add_argument("--tile-size", type=int, default=1024)
+    ap.add_argument("--dynamic", action="store_true",
+                    help="队列认领模式：多进程共享同一计划，.png 跳过、.lck 认领、.fail 标记失败")
+    ap.add_argument("--max-oom", type=int, default=3,
+                    help="--dynamic 下连续 OOM 超过此次数以退出码 42 退出（让 supervisor 换卡）")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    if args.small and args.count:
+        sys.exit("--small 与 --count 只能用一个")
+    if args.count < 0:
+        sys.exit("--count 不能为负")
+    counts = counts_for(args.small, args.count)
+    plan = build_plan(args.task, counts, args.seed_salt)
+    if args.limit:
+        plan = plan[:args.limit]
+    if args.num_shards > 1:
+        plan = [p for i, p in enumerate(plan) if i % args.num_shards == args.shard]
+
+    if args.out:
+        out_root = Path(args.out).expanduser()
+    else:
+        out_root = Path(data_root()) / "outputs" / "data_ai_studio"
+        uniform = args.small or args.count
+        if uniform:
+            out_root = out_root.with_name(f"data_ai_studio_n{counts[PD.TASKS[0]]}")
+    guard_out_dir(out_root)
+
+    if args.dry_run:
+        report(plan)
+        for t in PD.TASKS:
+            items = [p for p in plan if p["task"] == t]
+            if items:
+                print(f"\n示例（{items[0]['id']}）：")
+                print(items[0]["prompt"])
+        print(f"\n计划合计 {len(plan)} 张")
+        print(f"EXPECTED={len(plan)}")
+        for t in PD.TASKS:
+            print(f"EXPECTED_{t}={sum(1 for item in plan if item['task'] == t)}")
+        print(f"OUT_DIR={out_root}")
+        return
+
+    if not Path(args.model).expanduser().is_dir():
+        sys.exit(f"模型目录不存在：{args.model}（需要 diffusers 目录格式）")
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    # 预检空闲显存（必须在加载前测，见 probe_free_hbm_gb 注释）：
+    # 干净卡直出（无接缝）；卡上确实有别人的任务才预开 tiling。
+    pre_tiling = bool(args.vae_tiling)
+    if not pre_tiling:
+        free_gb = probe_free_hbm_gb()
+        if free_gb is not None and free_gb < 46:
+            pre_tiling = True
+            print(f"加载前空闲显存 {free_gb:.0f}GB < 46GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
+
+    pipe, torch = load_pipeline(args.model, args.device, pre_tiling, args.tile_size)
+    extra = call_kwargs(pipe)
+    tiling_on = pre_tiling
+
+    ok = fail = skip = 0
+    oom_streak = 0
+    started = time.time()
+    for idx, item in enumerate(plan, 1):
+        dest_dir = out_root / item["task"]
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / f'{item["id"]}.png'
+        if dest.exists():  # 断点续跑：无元数据，只看 PNG 是否已存在
+            skip += 1
+            continue
+
+        lock = None
+        if args.dynamic:
+            if dest.with_suffix(".fail").exists():
+                skip += 1  # 本轮已失败过，跳过；supervisor 下一轮会清标记重试
+                continue
+            lock = dest.with_suffix(".lck")
+            try:  # 原子认领：别的 worker 已持锁就跳过
+                fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+            except OSError:
+                skip += 1
+                continue
+
+        t0 = time.time()
+        tmp = dest.with_name(dest.name + ".tmp")
+        try:
+            try:
+                image = generate(pipe, torch, item, extra)
+            except Exception as exc:
+                # 卡上有别人占用时 VAE 解码会 OOM：开 tiling 后立刻重试同一张
+                if not is_oom(exc) or tiling_on:
+                    raise
+                try:
+                    torch.npu.empty_cache()
+                except Exception:
+                    pass
+                print(f'  [{item["id"]}] 显存不足，开启 VAE tiling 后重试（质检留意网格接缝）', flush=True)
+                tiling_on = enable_vae_tiling(pipe, args.tile_size)
+                image = generate(pipe, torch, item, extra)
+            export_native_image(image).save(tmp, format="PNG")  # 扩展名不是 .png，必须显式指定格式
+            os.replace(tmp, dest)  # 原子落盘，杜绝半写 PNG
+            oom_streak = 0
+        except Exception as exc:
+            fail += 1
+            try:
+                tmp.unlink()  # 清掉可能残留的半截临时文件
+            except OSError:
+                pass
+            if lock is not None:
+                dest.with_suffix(".fail").write_text(f"{type(exc).__name__}: {exc}", encoding="utf-8")
+            print(f'  [{item["id"]}] 失败：{type(exc).__name__}: {exc}', flush=True)
+            if is_oom(exc):
+                oom_streak += 1
+                if args.dynamic and oom_streak >= args.max_oom:
+                    print(f"连续 {oom_streak} 次 OOM，退出码 42，让 supervisor 换一张显存充裕的卡", flush=True)
+                    sys.exit(42)
+            continue
+        finally:
+            if lock is not None:
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
+
+        ok += 1
+        avg = (time.time() - started) / ok
+        eta = avg * (len(plan) - idx)
+        print(f'[{idx}/{len(plan)}] {item["id"]} {time.time() - t0:.1f}s '
+              f'平均{avg:.1f}s 预计剩余{eta / 60:.0f}min', flush=True)
+
+    print(f"结束：成功 {ok} 张，跳过已存在 {skip} 张，失败 {fail} 张 → {out_root}")
+
+
+if __name__ == "__main__":
+    main()
