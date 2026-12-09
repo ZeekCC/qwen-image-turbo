@@ -8,8 +8,12 @@
 断点续跑只看目标 PNG 是否已存在。
 
 分辨率按需求直接以 1920×1088 渲染（尺寸需对齐 32），再裁去上下各 4 行得到 1920×1080，
-不做 2K 渲染 + 下采样；全程 bf16（含 VAE），VAE 解码 OOM 时自动开 tiling 并重试同一张；
-不传 steps / cfg，保持权重烘焙的 8 步调度与 CFG=1。
+不做 2K 渲染 + 下采样；全程 bf16（含 VAE）；不传 steps / cfg，保持权重烘焙的 8 步调度与 CFG=1。
+
+**VAE tiling 默认全程关闭**：Qwen VAE 的 enable_tiling 不收参数，走默认 tile 256 / stride 192，
+重叠只有 64px，在水面这类平滑渐变上会留下 192px 等间距的横竖接缝（实测确认）。
+因此 OOM 时不再降级 tiling 出图：先清缓存原样重试一次，仍 OOM 就记 .fail 并让 supervisor 换卡。
+只有显式传 --vae-tiling 才开 tiling，且会把重叠拉大到 256px 以减轻接缝。
 
 用法：
     python scripts/gen_ai_studio.py --dry-run    # 只看计划与示例提示词（不加载模型）
@@ -90,24 +94,41 @@ def report(plan):
 
 # ---------------------------------------------------------------- 模型
 
-def enable_vae_tiling(pipe, tile_size=1024):
-    """AutoencoderKL 收 tile_sample_min_size，AutoencoderKLQwenImage21 不收参数，依次尝试。"""
+def enable_vae_tiling(pipe, tile_size=512, stride=256):
+    """开启 VAE tiling 并把重叠拉大。
+
+    Qwen 的 AutoencoderKLQwenImage21.enable_tiling() 不收参数，走默认 tile 256 / stride 192，
+    重叠仅 64px，会在平滑渐变上留下 192px 等间距接缝。这里先尝试带参调用，
+    签名不收参数时手动覆盖四个 tile 属性（潜空间按 8 倍压缩折算）。
+    """
     vae = getattr(pipe, "vae", None)
     if vae is None:
         return False
-    for kwargs in ({"tile_sample_min_size": tile_size}, {}):
-        try:
-            vae.enable_tiling(**kwargs)
-        except TypeError:
-            continue
-        except Exception as exc:
-            print(f"VAE tiling 开启失败：{exc}")
-            continue
+    try:
+        vae.enable_tiling(tile_sample_min_size=tile_size, tile_sample_stride_size=stride)
+        print(f"VAE tiling：tile={tile_size} stride={stride}（重叠 {tile_size - stride}px）", flush=True)
         return True
-    return False
+    except TypeError:
+        pass
+    except Exception as exc:
+        print(f"VAE tiling 开启失败：{exc}")
+        return False
+    try:
+        vae.enable_tiling()
+    except Exception as exc:
+        print(f"VAE tiling 开启失败：{exc}")
+        return False
+    for key, val in (("tile_sample_min_size", tile_size),
+                     ("tile_sample_stride_size", stride),
+                     ("tile_latent_min_size", tile_size // 8),
+                     ("tile_latent_stride_size", stride // 8)):
+        if hasattr(vae, key):
+            setattr(vae, key, val)
+    print(f"VAE tiling：tile={tile_size} stride={stride}（重叠 {tile_size - stride}px）", flush=True)
+    return True
 
 
-def load_pipeline(model, device, vae_tiling, tile_size):
+def load_pipeline(model, device, vae_tiling, tile_size, tile_stride):
     import torch
     try:
         import torch_npu  # noqa: F401
@@ -136,14 +157,14 @@ def load_pipeline(model, device, vae_tiling, tile_size):
     except Exception:
         pass
     if vae_tiling:
-        enable_vae_tiling(pipe, tile_size)
+        enable_vae_tiling(pipe, tile_size, tile_stride)
     return pipe, torch
 
 
 def is_oom(exc):
     """宽松匹配：昇腾 OOM 常见 'Out of memory' / 'HBM has not enough space' / 'failed to alloc'。
 
-    误判的代价只是开 tiling 重试一次；漏判的代价是绕过换卡逻辑、整批失败。
+    误判的代价只是清缓存多试一次；漏判的代价是绕过换卡逻辑、整批失败。
     """
     text = f"{type(exc).__name__} {exc}".lower()
     return ("outofmemory" in text.replace(" ", "")
@@ -168,13 +189,7 @@ def generate(pipe, torch, item, extra):
 
 
 def probe_free_hbm_gb():
-    """**加载权重之前**的空闲显存（GB）；无 NPU 或读不到返回 None。
-
-    时点是关键：加载后我们自己的权重占约 30GB，干净卡也只剩约 21GB，
-    按加载后的数判"显存不足"会永远误触发 tiling。本任务只渲染 1920×1088（约 2.1MP），
-    峰值明显低于按 2K（4.2MP）标定的 46GB 阈值，因此这里取 40GB：
-    只有卡上确实有别人较大任务时才降级 tiling；真 OOM 时生成处还会自动开 tiling 重试。
-    """
+    """**加载权重之前**的空闲显存（GB）；无 NPU 或读不到返回 None。仅用于日志留痕。"""
     try:
         import torch
         import torch_npu  # noqa: F401
@@ -237,8 +252,10 @@ def main():
     ap.add_argument("--num-shards", type=int, default=1)
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--seed-salt", type=int, default=0, help="质检淘汰补图时换种子")
-    ap.add_argument("--vae-tiling", action="store_true", help="显存不够时才开，接缝会变网格条纹")
-    ap.add_argument("--tile-size", type=int, default=1024)
+    ap.add_argument("--vae-tiling", action="store_true",
+                    help="默认关闭；开启后平滑水面会出现等间距接缝，仅在显存确实不够时手动用")
+    ap.add_argument("--tile-size", type=int, default=512)
+    ap.add_argument("--tile-stride", type=int, default=256, help="重叠 = tile-size - tile-stride")
     ap.add_argument("--dynamic", action="store_true",
                     help="队列认领模式：多进程共享同一计划，.png 跳过、.lck 认领、.fail 标记失败")
     ap.add_argument("--max-oom", type=int, default=3,
@@ -284,18 +301,18 @@ def main():
         sys.exit(f"模型目录不存在：{args.model}（需要 diffusers 目录格式）")
     out_root.mkdir(parents=True, exist_ok=True)
 
-    # 预检空闲显存（必须在加载前测，见 probe_free_hbm_gb 注释）：
-    # 干净卡直出（无接缝）；卡上确实有别人的任务才预开 tiling。
+    # 不预开 tiling：接缝比 OOM 更不可接受。卡上有没有别人的任务由 supervisor 的
+    # SKIP_IF_USED_MB 决定；真 OOM 时清缓存重试一次，仍不行就记 .fail 让 supervisor 换卡。
     pre_tiling = bool(args.vae_tiling)
-    if not pre_tiling:
-        free_gb = probe_free_hbm_gb()
-        if free_gb is not None and free_gb < 40:
-            pre_tiling = True
-            print(f"加载前空闲显存 {free_gb:.0f}GB < 40GB，预开 VAE tiling（质检留意网格接缝）", flush=True)
+    free_gb = probe_free_hbm_gb()
+    if free_gb is not None:
+        print(f"加载前空闲显存 {free_gb:.0f}GB", flush=True)
+    if pre_tiling:
+        print("已按 --vae-tiling 开启 VAE tiling（注意：平滑水面会出现等间距接缝）", flush=True)
 
-    pipe, torch = load_pipeline(args.model, args.device, pre_tiling, args.tile_size)
+    pipe, torch = load_pipeline(args.model, args.device, pre_tiling, args.tile_size,
+                                args.tile_stride)
     extra = call_kwargs(pipe)
-    tiling_on = pre_tiling
 
     ok = fail = skip = 0
     oom_streak = 0
@@ -327,15 +344,15 @@ def main():
             try:
                 image = generate(pipe, torch, item, extra)
             except Exception as exc:
-                # 卡上有别人占用时 VAE 解码会 OOM：开 tiling 后立刻重试同一张
-                if not is_oom(exc) or tiling_on:
+                # OOM 时只清缓存原样重试一次，绝不降级 tiling（接缝不可接受）；
+                # 仍 OOM 就抛出去记 .fail，交给 supervisor 换一张显存充裕的卡。
+                if not is_oom(exc):
                     raise
                 try:
                     torch.npu.empty_cache()
                 except Exception:
                     pass
-                print(f'  [{item["id"]}] 显存不足，开启 VAE tiling 后重试（质检留意网格接缝）', flush=True)
-                tiling_on = enable_vae_tiling(pipe, args.tile_size)
+                print(f'  [{item["id"]}] 显存不足，清缓存后原样重试（不开 tiling，避免接缝）', flush=True)
                 image = generate(pipe, torch, item, extra)
             export_native_image(image).save(tmp, format="PNG")  # 扩展名不是 .png，必须显式指定格式
             os.replace(tmp, dest)  # 原子落盘，杜绝半写 PNG
