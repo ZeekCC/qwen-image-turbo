@@ -33,7 +33,7 @@ N="${N:-2}"
 MAX_ROUNDS="${MAX_ROUNDS:-8}"
 # 挑卡阈值：本任务只渲染 1920×1088（约 2.1MP），峰值明显低于 2K（4.2MP），
 # 所以放宽到 26GB：别人占用不超过 26GB 的卡也允许使用（空闲卡基线约 12.4~13GB）；
-# worker 内部还有 40GB 显存预检 + OOM 自动 tiling / 换卡兜底。
+# worker 内部不再预开 VAE tiling（接缝不可接受），OOM 时清缓存重试一次，仍 OOM 以退出码 42 换卡。
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-26000}"
 DATA_ROOT="${DATA_ROOT:-/data_1/shixi/shixi_gaoang}"
 MODEL="${MODEL:-${MODEL_DIR:-$DATA_ROOT/models/Qwen-Image-2.1-Turbo}}"
@@ -126,7 +126,7 @@ launch() {
     shift                      # 去掉卡号，剩下的才是给 gen_ai_studio.py 的参数
     echo -e "\n===== $(date '+%F %T') 启动 worker：卡$card，python=$PY_BIN，参数=$* =====" \
         >> "$LOG_DIR/ai_studio_card$card.log"   # 分隔线：日志是追加的，便于区分历次运行
-    # expandable_segments 减少碎片；worker 内部做显存预检与 OOM 自动 tiling / 换卡
+    # expandable_segments 减少碎片；worker 内部 OOM 时清缓存重试一次，仍 OOM 以退出码 42 换卡
     ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
     nohup "$PY_BIN" "$REPO_DIR/scripts/gen_ai_studio.py" --dynamic \
         --model "$MODEL" --device npu:0 "$@" \
