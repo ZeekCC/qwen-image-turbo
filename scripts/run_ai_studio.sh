@@ -17,9 +17,6 @@
 #   bash scripts/run_ai_studio.sh --variant base --small   # 原版 Qwen-Image-2.1：40 步、不开 CFG
 #                                                        # → data_ai_studio_base_n10/
 #   MODEL_BASE=/data_1/.../models/Qwen-Image-2.1 bash scripts/run_ai_studio.sh --variant base
-#   bash scripts/run_ai_studio.sh --workflow 2k --task water_oil --small
-#                                                        # turbo 的 2K 下采样工作流（仅 turbo）
-#                                                        # → data_ai_studio_2k_n10/，挑卡阈值自动收紧到 14GB
 #
 # 建议在 tmux 里跑，断线不掉（会话名唯一，别与 turbo 任务共用）：
 #   tmux new -s studio 'bash scripts/run_ai_studio.sh --small; bash'
@@ -45,13 +42,10 @@ fi
 
 N="${N:-2}"
 MAX_ROUNDS="${MAX_ROUNDS:-8}"
-# 挑卡阈值（默认按工作流在解析计划后确定）：
-#   native1088（1920×1088，约 2.1MP）峰值明显低于 2K，放宽到 26GB——别人占用不超过 26GB 的卡也允许使用
-#   （空闲卡基线约 12.4~13GB）；worker 内部不预开 VAE tiling（接缝不可接受），OOM 清缓存重试一次。
-#   2k（2752×1536，约 4.2MP）峰值约 52GB，沿用 run_v3.sh 的 14GB：只挡明显有别人大任务的卡，
-#   worker 内部还有「加载前空闲 < 46GB 预开 tiling」与「OOM 开 tiling 重试」兜底。
-# base 开 CFG（--true-cfg-scale>1）时显存翻倍，需要手动收紧：SKIP_IF_USED_MB=13000 bash scripts/run_ai_studio.sh ...
-CLI_SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-}"
+# 挑卡阈值：本任务只渲染 1920×1088（约 2.1MP），峰值明显低于 2K（4.2MP），
+# 所以放宽到 26GB：别人占用不超过 26GB 的卡也允许使用（空闲卡基线约 12.4~13GB）；
+# worker 内部不再预开 VAE tiling（接缝不可接受），OOM 时清缓存重试一次，仍 OOM 以退出码 42 换卡。
+# base 开 CFG（--true-cfg-scale>1）时显存翻倍，需要收紧：SKIP_IF_USED_MB=13000 bash scripts/run_ai_studio.sh ...
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-26000}"
 DATA_ROOT="${DATA_ROOT:-/data_1/shixi/shixi_gaoang}"
 LOG_DIR="${LOG_DIR:-$DATA_ROOT/logs}"
@@ -90,10 +84,8 @@ INFO=$("$PY_BIN" "$REPO_DIR/scripts/gen_ai_studio.py" --dry-run "$@") || {
     echo "计划展开失败："; printf '%s\n' "$INFO"; exit 1; }
 EXPECTED=$(printf '%s\n' "$INFO" | sed -n 's/^EXPECTED=//p')
 OUT_DIR=$(printf '%s\n' "$INFO" | sed -n 's/^OUT_DIR=//p')
-# 变体 / 工作流 / 模型路径 / 日志标签都由 gen_ai_studio.py 按 --variant --workflow 解析，
-# 脚本不再自己猜权重目录。
+# 变体 / 模型路径 / 日志标签都由 gen_ai_studio.py 按 --variant 解析，脚本不再自己猜权重目录。
 VARIANT=$(printf '%s\n' "$INFO" | sed -n 's/^VARIANT=//p')
-WORKFLOW=$(printf '%s\n' "$INFO" | sed -n 's/^WORKFLOW=//p')
 LOG_TAG=$(printf '%s\n' "$INFO" | sed -n 's/^LOG_TAG=//p')
 MODEL=$(printf '%s\n' "$INFO" | sed -n 's/^MODEL=//p')
 STEPS=$(printf '%s\n' "$INFO" | sed -n 's/^STEPS=//p')
@@ -106,20 +98,12 @@ if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ -z "$MODEL" ] || [ "${#TASK_EXPE
     echo "解析计划失败（缺少总数、输出目录、模型路径或类别数量）"; exit 1
 fi
 [ -z "$LOG_TAG" ] && LOG_TAG="ai_studio"
-# 挑卡阈值按工作流给默认值（命令行显式传入的 SKIP_IF_USED_MB 优先）
-if [ -z "$CLI_SKIP_IF_USED_MB" ]; then
-    if [ "$WORKFLOW" = "2k" ]; then
-        SKIP_IF_USED_MB=14000
-    else
-        SKIP_IF_USED_MB=26000
-    fi
-fi
 if [ ! -f "$MODEL/model_index.json" ]; then
     echo "模型目录不对：$MODEL（需要 diffusers 目录格式，含 model_index.json）"
     echo "base 权重默认在 \$DATA_ROOT/models/Qwen-Image-2.1，可用 MODEL_BASE=... 或 --model 指定"
     exit 1
 fi
-echo "== 变体 ${VARIANT:-turbo}｜工作流 ${WORKFLOW:-native1088}｜steps ${STEPS:-权重烘焙调度}｜true_cfg ${TRUE_CFG:-1.0}｜模型 $MODEL =="
+echo "== 变体 ${VARIANT:-turbo}｜steps ${STEPS:-权重烘焙调度}｜true_cfg ${TRUE_CFG:-1.0}｜模型 $MODEL =="
 echo "== 计划 $EXPECTED 张 → $OUT_DIR（目标 $N 张卡，候选卡 $ELIGIBLE_CARDS，挑卡阈值 ${SKIP_IF_USED_MB}MB）=="
 
 # 按计划里的顺序编号逐个核对 PNG，目录里的无关图片不会让未完成的计划看起来已完成。
@@ -160,7 +144,7 @@ free_card() {
 launch() {
     local card="$1" pid log="$LOG_DIR/${LOG_TAG}_card$1.log"
     shift                      # 去掉卡号，剩下的才是给 gen_ai_studio.py 的参数
-    echo -e "\n===== $(date '+%F %T') 启动 worker：卡$card，变体=${VARIANT:-turbo}，工作流=${WORKFLOW:-native1088}，python=$PY_BIN，参数=$* =====" \
+    echo -e "\n===== $(date '+%F %T') 启动 worker：卡$card，变体=${VARIANT:-turbo}，python=$PY_BIN，参数=$* =====" \
         >> "$log"   # 分隔线：日志是追加的，便于区分历次运行
     # expandable_segments 减少碎片；worker 内部 OOM 时清缓存重试一次，仍 OOM 以退出码 42 换卡
     ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
