@@ -222,11 +222,27 @@ def call_kwargs(pipe, use_kv_cache=True):
     return {}
 
 
+_ENCODE_DIAG_DONE = False
+
+
+def _describe_encode(fn, out):
+    """把 encode_prompt 的签名与返回结构写成人能看的字符串（排查用）。"""
+    import inspect
+
+    items = out if isinstance(out, (tuple, list)) else [out]
+    parts = []
+    for i, item in enumerate(items):
+        shape = getattr(item, "shape", None)
+        parts.append(f"[{i}] {type(item).__name__}"
+                     + (f" shape={tuple(shape)}" if shape is not None else ""))
+    return f"签名 {inspect.signature(fn)}｜返回 {type(out).__name__} len={len(items)}：" \
+           + "，".join(parts)
+
+
 def encode_one(pipe, torch, device, text):
     """用 pipeline 自带的 encode_prompt 编码一条文本，产物搬回 CPU 存放。
 
-    返回 (prompt_embeds, prompt_embeds_mask)；encode_prompt 返回 3 个以上张量时只取前两个
-    （QwenImage21Pipeline.__call__ 也只吃 prompt_embeds / prompt_embeds_mask）。
+    返回 (prompt_embeds, prompt_embeds_mask)，按形状从返回值里挑（见下方注释）。
     """
     import inspect
 
@@ -241,9 +257,24 @@ def encode_one(pipe, torch, device, text):
         kwargs["num_images_per_prompt"] = 1
     with torch.no_grad():
         out = fn(text, **kwargs)
-    if not isinstance(out, (tuple, list)) or len(out) < 2:
-        sys.exit(f"encode_prompt 返回值不符合预期：{type(out)}（需要至少 (embeds, mask)）")
-    embeds, mask = out[0], out[1]
+    if not isinstance(out, (tuple, list)):
+        sys.exit(f"encode_prompt 返回值不是元组：{type(out).__name__}｜{_describe_encode(fn, out)}")
+    # 实测 diffusers 0.41.0 返回 3 元组 (prompt_embeds, image_pad_mask, prompt_embeds_mask)：
+    # 文生图没有条件图像，第 2 项是 None，真正的文本 mask 在第 3 项。所以不按固定下标取，
+    # 改成按形状挑：embeds = 第一个 3 维张量；mask = 第一个末维等于序列长度的 2 维张量。
+    embeds = next((t for t in out if torch.is_tensor(t) and t.ndim == 3), None)
+    if embeds is None:
+        sys.exit("encode_prompt 没有返回 3 维的 prompt_embeds｜" + _describe_encode(fn, out))
+    seq = embeds.shape[1]
+    mask = next((t for t in out if torch.is_tensor(t) and t.ndim == 2 and t.shape[-1] == seq), None)
+    if mask is None:
+        sys.exit("encode_prompt 没有返回与序列长度匹配的 2 维 prompt_embeds_mask｜"
+                 + _describe_encode(fn, out))
+    global _ENCODE_DIAG_DONE
+    if not _ENCODE_DIAG_DONE:
+        _ENCODE_DIAG_DONE = True
+        print(f"encode_prompt 签名：{inspect.signature(fn)}", flush=True)
+        print(f"encode_prompt 返回：{_describe_encode(fn, out)}", flush=True)
     return embeds.detach().to("cpu"), mask.detach().to("cpu")
 
 
