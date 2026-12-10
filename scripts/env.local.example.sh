@@ -13,5 +13,8 @@ export ENV_PREFIX=$DATA_ROOT/environments/qwen-npu
 export MODEL_DIR=$DATA_ROOT/models/Qwen-Image-2.1-Turbo
 export MODEL=$MODEL_DIR
 
+# 原版 Qwen-Image-2.1（非加速，约 32 GB）权重；--variant base 时使用，可用 MODEL_BASE 覆盖
+export MODEL_BASE=$DATA_ROOT/models/Qwen-Image-2.1
+
 # 日志目录
 export LOG_DIR=$DATA_ROOT/logs

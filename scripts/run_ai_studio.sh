@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# AI Studio 五类无人机文生图动态多卡 supervisor。
+# AI Studio 五类无人机文生图动态多卡 supervisor（turbo / base 两个变体共用）。
 #
 # 工作方式：
-#   1. 从 gen_ai_studio.py --dry-run 解析计划总数、每类张数与输出目录；
+#   1. 从 gen_ai_studio.py --dry-run 解析计划总数、每类张数、输出目录、变体、模型路径与日志标签；
 #   2. 从候选卡（0,1,2,3,5,7；卡 4、6 禁用）里挑 N 张当前最空的卡（默认 2），
 #      每卡启动一个 --dynamic worker（队列认领：.png 跳过、.lck 原子认领、.fail 标记失败）；
 #   3. 轮询收割：worker 异常退出（含连续 OOM 退出码 42）→ 立刻挑一张当前最空的卡补上；
@@ -10,33 +10,44 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_ai_studio.sh --small              # 小批量：每类 10 张 → data_ai_studio_n10/
-#   bash scripts/run_ai_studio.sh                      # 全量：按 JSON 的 count，共 1900 张
+#   bash scripts/run_ai_studio.sh --small              # turbo 小批量：每类 10 张 → data_ai_studio_n10/
+#   bash scripts/run_ai_studio.sh                      # turbo 全量：按 JSON 的 count，共 1900 张
 #   bash scripts/run_ai_studio.sh --task water_oil     # 只跑一类
 #   N=3 bash scripts/run_ai_studio.sh                  # 用 3 张卡
+#   bash scripts/run_ai_studio.sh --variant base --small   # 原版 Qwen-Image-2.1：40 步、不开 CFG
+#                                                        # → data_ai_studio_base_n10/
+#   MODEL_BASE=/data_1/.../models/Qwen-Image-2.1 bash scripts/run_ai_studio.sh --variant base
 #
-# 建议在 tmux 里跑，断线不掉：
+# 建议在 tmux 里跑，断线不掉（会话名唯一，别与 turbo 任务共用）：
 #   tmux new -s studio 'bash scripts/run_ai_studio.sh --small; bash'
+#   tmux new -s studio_base 'bash scripts/run_ai_studio.sh --variant base --small; bash'
 
 set -u
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/lib_npu.sh
 . "$REPO_DIR/scripts/lib_npu.sh"
+# 命令行前缀传入的模型路径优先：env.local.sh 里是无条件 export，会把 MODEL / MODEL_DIR / MODEL_BASE 覆盖掉。
+CLI_MODEL="${MODEL:-}"
+CLI_MODEL_DIR="${MODEL_DIR:-}"
+CLI_MODEL_BASE="${MODEL_BASE:-}"
 # 服务器专属路径（不入库）：MODEL / LOG_DIR 等
 if [ -f "$REPO_DIR/scripts/env.local.sh" ]; then
     # shellcheck disable=SC1091
     . "$REPO_DIR/scripts/env.local.sh"
 fi
+[ -n "$CLI_MODEL" ] && export MODEL="$CLI_MODEL"
+[ -n "$CLI_MODEL_DIR" ] && export MODEL_DIR="$CLI_MODEL_DIR"
+[ -n "$CLI_MODEL_BASE" ] && export MODEL_BASE="$CLI_MODEL_BASE"
 
 N="${N:-2}"
 MAX_ROUNDS="${MAX_ROUNDS:-8}"
 # 挑卡阈值：本任务只渲染 1920×1088（约 2.1MP），峰值明显低于 2K（4.2MP），
 # 所以放宽到 26GB：别人占用不超过 26GB 的卡也允许使用（空闲卡基线约 12.4~13GB）；
 # worker 内部不再预开 VAE tiling（接缝不可接受），OOM 时清缓存重试一次，仍 OOM 以退出码 42 换卡。
+# base 开 CFG（--true-cfg-scale>1）时显存翻倍，需要收紧：SKIP_IF_USED_MB=13000 bash scripts/run_ai_studio.sh ...
 SKIP_IF_USED_MB="${SKIP_IF_USED_MB:-26000}"
 DATA_ROOT="${DATA_ROOT:-/data_1/shixi/shixi_gaoang}"
-MODEL="${MODEL:-${MODEL_DIR:-$DATA_ROOT/models/Qwen-Image-2.1-Turbo}}"
 LOG_DIR="${LOG_DIR:-$DATA_ROOT/logs}"
 # 每个 worker 各自往宿主内存里装一份权重（约 30 GB），同时加载容易把宿主内存打满被 OOM 杀掉，
 # 所以加间隔错峰启动；宿主可用内存低于 RAM_MIN_GB 时先不启新 worker。
@@ -66,10 +77,6 @@ if ! "$PY_BIN" -c 'import torch, torch_npu' >/dev/null 2>&1; then
     echo "或在 env.local.sh 里写好 ENV_PREFIX，或显式指定：PYTHON=/path/to/python bash scripts/run_ai_studio.sh"
     exit 1
 fi
-if [ ! -f "$MODEL/model_index.json" ]; then
-    echo "模型目录不对：$MODEL（需要 diffusers 目录格式，含 model_index.json）"
-    exit 1
-fi
 echo "python: $PY_BIN"
 
 # ---- 解析计划（dry-run 不加载模型，秒回）----
@@ -77,13 +84,26 @@ INFO=$("$PY_BIN" "$REPO_DIR/scripts/gen_ai_studio.py" --dry-run "$@") || {
     echo "计划展开失败："; printf '%s\n' "$INFO"; exit 1; }
 EXPECTED=$(printf '%s\n' "$INFO" | sed -n 's/^EXPECTED=//p')
 OUT_DIR=$(printf '%s\n' "$INFO" | sed -n 's/^OUT_DIR=//p')
+# 变体 / 模型路径 / 日志标签都由 gen_ai_studio.py 按 --variant 解析，脚本不再自己猜权重目录。
+VARIANT=$(printf '%s\n' "$INFO" | sed -n 's/^VARIANT=//p')
+LOG_TAG=$(printf '%s\n' "$INFO" | sed -n 's/^LOG_TAG=//p')
+MODEL=$(printf '%s\n' "$INFO" | sed -n 's/^MODEL=//p')
+STEPS=$(printf '%s\n' "$INFO" | sed -n 's/^STEPS=//p')
+TRUE_CFG=$(printf '%s\n' "$INFO" | sed -n 's/^TRUE_CFG=//p')
 declare -A TASK_EXPECTED=()
 while IFS='=' read -r key value; do
     [ -n "$key" ] && TASK_EXPECTED["${key#EXPECTED_}"]="$value"
 done < <(printf '%s\n' "$INFO" | grep '^EXPECTED_')
-if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ "${#TASK_EXPECTED[@]}" -eq 0 ]; then
-    echo "解析计划失败（缺少总数、输出目录或类别数量）"; exit 1
+if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ -z "$MODEL" ] || [ "${#TASK_EXPECTED[@]}" -eq 0 ]; then
+    echo "解析计划失败（缺少总数、输出目录、模型路径或类别数量）"; exit 1
 fi
+[ -z "$LOG_TAG" ] && LOG_TAG="ai_studio"
+if [ ! -f "$MODEL/model_index.json" ]; then
+    echo "模型目录不对：$MODEL（需要 diffusers 目录格式，含 model_index.json）"
+    echo "base 权重默认在 \$DATA_ROOT/models/Qwen-Image-2.1，可用 MODEL_BASE=... 或 --model 指定"
+    exit 1
+fi
+echo "== 变体 ${VARIANT:-turbo}｜steps ${STEPS:-权重烘焙调度}｜true_cfg ${TRUE_CFG:-1.0}｜模型 $MODEL =="
 echo "== 计划 $EXPECTED 张 → $OUT_DIR（目标 $N 张卡，候选卡 $ELIGIBLE_CARDS，挑卡阈值 ${SKIP_IF_USED_MB}MB）=="
 
 # 按计划里的顺序编号逐个核对 PNG，目录里的无关图片不会让未完成的计划看起来已完成。
@@ -122,18 +142,18 @@ free_card() {
 }
 
 launch() {
-    local card="$1" pid
+    local card="$1" pid log="$LOG_DIR/${LOG_TAG}_card$1.log"
     shift                      # 去掉卡号，剩下的才是给 gen_ai_studio.py 的参数
-    echo -e "\n===== $(date '+%F %T') 启动 worker：卡$card，python=$PY_BIN，参数=$* =====" \
-        >> "$LOG_DIR/ai_studio_card$card.log"   # 分隔线：日志是追加的，便于区分历次运行
+    echo -e "\n===== $(date '+%F %T') 启动 worker：卡$card，变体=${VARIANT:-turbo}，python=$PY_BIN，参数=$* =====" \
+        >> "$log"   # 分隔线：日志是追加的，便于区分历次运行
     # expandable_segments 减少碎片；worker 内部 OOM 时清缓存重试一次，仍 OOM 以退出码 42 换卡
     ASCEND_RT_VISIBLE_DEVICES="$card" PYTORCH_NPU_ALLOC_CONF=expandable_segments:True \
     nohup "$PY_BIN" "$REPO_DIR/scripts/gen_ai_studio.py" --dynamic \
         --model "$MODEL" --device npu:0 "$@" \
-        >> "$LOG_DIR/ai_studio_card$card.log" 2>&1 &
+        >> "$log" 2>&1 &
     pid=$!
     PID2CARD[$pid]=$card
-    echo "[$(date '+%T')] 卡$card worker 启动（pid $pid），日志 $LOG_DIR/ai_studio_card$card.log"
+    echo "[$(date '+%T')] 卡$card worker 启动（pid $pid），日志 $log"
     sleep "$LAUNCH_GAP"   # 错峰：避免多个 worker 同时把权重装进宿主内存
 }
 
@@ -183,7 +203,7 @@ while true; do
         done
     fi
     if [ "$soft_fail" -eq 1 ]; then
-        echo "[$(date '+%T')] 检测到非 OOM 异常退出，30s 后补位；先看日志：tail -n 40 $LOG_DIR/ai_studio_card*.log"
+        echo "[$(date '+%T')] 检测到非 OOM 异常退出，30s 后补位；先看日志：tail -n 40 $LOG_DIR/${LOG_TAG}_card*.log"
         sleep 30
     fi
     if [ "$need_refill" -eq 1 ] && [ "${#PID2CARD[@]}" -gt 0 ]; then

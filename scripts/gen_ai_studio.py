@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""AI Studio 五类无人机文生图（Qwen-Image-2.1-Turbo，diffusers + torch_npu）
+"""AI Studio 五类无人机文生图（Qwen-Image-2.1-Turbo / Qwen-Image-2.1 原版，diffusers + torch_npu）
 
 提示词数据在 prompts/prompt_data_ai_studio.py（模板与变量池原样取自 ai_studio_code.txt）：
 钢刨花 200、森林空地 200、水面油花 400、高空作业佩戴安全带 250、高空作业未佩戴安全带 250、
-水面垃圾 600，合计 1900 张。默认输出 outputs/data_ai_studio/，**不写任何元数据**，
-断点续跑只看目标 PNG 是否已存在。
+水面垃圾 600，合计 1900 张。默认输出 outputs/data_ai_studio/（base 变体为 data_ai_studio_base/），
+**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 分辨率按需求直接以 1920×1088 渲染（尺寸需对齐 32），再裁去上下各 4 行得到 1920×1080，
-不做 2K 渲染 + 下采样；全程 bf16（含 VAE）；不传 steps / cfg，保持权重烘焙的 8 步调度与 CFG=1。
+不做 2K 渲染 + 下采样；全程 bf16（含 VAE）。两个变体共用这一条 1920×1088 → 1080 的工作流。
+
+两个变体（--variant）：
+  turbo（默认）权重 model_index.json 烘焙了 8 步 sample_sigmas，**不传 steps / cfg**，保持 CFG=1。
+  base（原版 Qwen-Image-2.1）权重**没有** sample_sigmas，scheduler 走动态 shift，
+      必须显式传 num_inference_steps；官方推荐 40 步、不开引导，
+      所以默认 --steps 40 --true-cfg-scale 1.0（不传 true_cfg_scale / negative_prompt）。
+      开 CFG 必须**同时**给 --true-cfg-scale>1 与 --negative-prompt：每步计算量翻倍、显存翻倍，
+      耗时约为 turbo 的 10 倍；此时若 use_kv_cache 报错可加 --no-kv-cache。
+      两个变体的提示词与种子完全一致（只换权重与采样参数），便于 A/B 对比；
+      产物目录强制隔离：base 不写 data_ai_studio*，turbo 不写 data_ai_studio_base*。
 
 **VAE tiling 默认全程关闭**：Qwen VAE 的 enable_tiling 不收参数，走默认 tile 256 / stride 192，
 重叠只有 64px，在水面这类平滑渐变上会留下 192px 等间距的横竖接缝（实测确认）。
@@ -21,9 +31,15 @@
     python scripts/gen_ai_studio.py              # 全量：按 JSON 的 count，共 1900 张
     python scripts/gen_ai_studio.py --task water_oil
     python scripts/gen_ai_studio.py --seed-salt 2   # 质检淘汰后换种子补图
+    # 原版 Qwen-Image-2.1：40 步、不开 CFG，产物 → data_ai_studio_base/
+    python scripts/gen_ai_studio.py --variant base --small
+    # 原版 + CFG（显存与耗时都翻倍，必须给负向提示词）
+    python scripts/gen_ai_studio.py --variant base --true-cfg-scale 4.0 \
+        --negative-prompt "无人机、航拍器、水印、CG渲染、模糊"
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
     bash scripts/run_ai_studio.sh --small
+    bash scripts/run_ai_studio.sh --variant base --small
 
 --dynamic 队列认领模式（run_ai_studio.sh 内部使用，也可手动多开）：
     遍历完整计划，每张图三态：.png 已存在 → 跳过；.lck 存在 → 他人在跑 → 跳过；
@@ -40,7 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from env_local import data_root, default_model, load_env_local  # noqa: E402
+from env_local import base_model, data_root, default_model, load_env_local  # noqa: E402
 from prompts import prompt_data_ai_studio as PD  # noqa: E402
 
 load_env_local()
@@ -173,19 +189,29 @@ def is_oom(exc):
             or "failed to alloc" in text)
 
 
-def call_kwargs(pipe):
-    """pipeline 支持就打开 KV cache（省文本编码时间）；不传 steps / cfg。"""
+def call_kwargs(pipe, use_kv_cache=True):
+    """pipeline 支持就打开 KV cache（省文本编码时间）；--no-kv-cache 时不传。"""
+    if not use_kv_cache:
+        return {}
     import inspect
     if "use_kv_cache" in inspect.signature(pipe.__call__).parameters:
         return {"use_kv_cache": True}
     return {}
 
 
-def generate(pipe, torch, item, extra):
-    """不传 steps / cfg：保持权重烘焙的 8 步调度与 CFG=1。"""
+def generate(pipe, torch, item, extra, steps=0, true_cfg=1.0, negative_prompt=""):
+    """turbo 不传 steps / cfg（保持权重烘焙的 8 步调度与 CFG=1）；
+    base 必须显式传 num_inference_steps（权重没有 sample_sigmas）；
+    只有 true_cfg>1 才传 true_cfg_scale 与 negative_prompt（CFG 的负向分支）。"""
+    kwargs = dict(extra)
+    if steps > 0:
+        kwargs["num_inference_steps"] = steps
+    if true_cfg > 1.0:
+        kwargs["true_cfg_scale"] = true_cfg
+        kwargs["negative_prompt"] = negative_prompt
     gen = torch.Generator(device="cpu").manual_seed(item["seed"])
     return pipe(prompt=item["prompt"], width=RENDER_SIZE[0], height=RENDER_SIZE[1],
-                generator=gen, **extra).images[0]
+                generator=gen, **kwargs).images[0]
 
 
 def probe_free_hbm_gb():
@@ -230,20 +256,37 @@ def export_native_image(image):
 
 # ---------------------------------------------------------------- 主流程
 
-def guard_out_dir(path):
-    """本任务必须与既有数据集隔离，避免新旧提示词的图混在一起。"""
+def guard_out_dir(path, variant):
+    """本任务必须与既有数据集隔离，避免新旧提示词的图混在一起；base 与 turbo 之间也强制隔离。"""
     blocked = ("dataset_", "data_v3", "data_second_batch", "data_banner_guardrail")
     if any(part.startswith(blocked) for part in path.parts):
         sys.exit(f"拒绝写入 {path}：本任务只写 data_ai_studio* 目录。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
+    name = path.name
+    if variant == "base" and (name == "data_ai_studio" or name.startswith("data_ai_studio_n")):
+        sys.exit(f"拒绝写入 {path}：base 产物必须与 turbo 隔离（默认 data_ai_studio_base*）。")
+    if variant == "turbo" and name.startswith("data_ai_studio_base"):
+        sys.exit(f"拒绝写入 {path}：turbo 产物不能写进 base 目录。")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="AI Studio 五类无人机文生图（Qwen-Image-2.1-Turbo）")
-    ap.add_argument("--model", default=default_model())
+    ap = argparse.ArgumentParser(
+        description="AI Studio 五类无人机文生图（Qwen-Image-2.1-Turbo / Qwen-Image-2.1 原版）")
+    ap.add_argument("--variant", choices=("turbo", "base"), default="turbo",
+                    help="turbo：沿用权重烘焙的 8 步调度；base：原版，默认 40 步、不开 CFG")
+    ap.add_argument("--model", default=None,
+                    help="默认按 --variant 取 $MODEL（turbo）或 $MODEL_BASE（base）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_ai_studio；--small / --count 时用 data_ai_studio_nN")
+                    help="默认 $DATA_ROOT/outputs/data_ai_studio（base 为 data_ai_studio_base）；"
+                         "--small / --count 时追加 _nN")
+    ap.add_argument("--steps", type=int, default=None,
+                    help="base 默认 40（权重无 sample_sigmas，必须显式给）；turbo 默认 0（不传）")
+    ap.add_argument("--true-cfg-scale", type=float, default=1.0,
+                    help=">1 才开 CFG，且必须同时给 --negative-prompt；每步计算量与显存都翻倍")
+    ap.add_argument("--negative-prompt", default="", help="仅 --true-cfg-scale>1 时生效")
+    ap.add_argument("--no-kv-cache", action="store_true",
+                    help="不传 use_kv_cache（base 开 CFG 后若报 KV cache 相关错误可关）")
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--task", choices=PD.TASKS)
     ap.add_argument("--small", action="store_true", help=f"小批量：每类 {PD.SMALL_COUNT} 张，输出到独立目录")
@@ -267,6 +310,16 @@ def main():
         sys.exit("--small 与 --count 只能用一个")
     if args.count < 0:
         sys.exit("--count 不能为负")
+
+    is_base = args.variant == "base"
+    model = args.model or (base_model() if is_base else default_model())
+    steps = args.steps if args.steps is not None else (40 if is_base else 0)
+    if steps < 0:
+        sys.exit("--steps 不能为负")
+    if args.true_cfg_scale > 1.0 and not args.negative_prompt.strip():
+        sys.exit("--true-cfg-scale>1 必须同时给 --negative-prompt，否则 CFG 没有负向分支")
+    log_tag = "ai_studio_base" if is_base else "ai_studio"
+
     counts = counts_for(args.small, args.count)
     plan = build_plan(args.task, counts, args.seed_salt)
     if args.limit:
@@ -277,11 +330,12 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        out_root = Path(data_root()) / "outputs" / "data_ai_studio"
+        dir_name = "data_ai_studio_base" if is_base else "data_ai_studio"
+        out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or args.count
         if uniform:
-            out_root = out_root.with_name(f"data_ai_studio_n{counts[PD.TASKS[0]]}")
-    guard_out_dir(out_root)
+            out_root = out_root.with_name(f"{dir_name}_n{counts[PD.TASKS[0]]}")
+    guard_out_dir(out_root, args.variant)
 
     if args.dry_run:
         report(plan)
@@ -295,10 +349,15 @@ def main():
         for t in PD.TASKS:
             print(f"EXPECTED_{t}={sum(1 for item in plan if item['task'] == t)}")
         print(f"OUT_DIR={out_root}")
+        print(f"VARIANT={args.variant}")
+        print(f"LOG_TAG={log_tag}")
+        print(f"MODEL={model}")
+        print(f"STEPS={steps}")
+        print(f"TRUE_CFG={args.true_cfg_scale}")
         return
 
-    if not Path(args.model).expanduser().is_dir():
-        sys.exit(f"模型目录不存在：{args.model}（需要 diffusers 目录格式）")
+    if not Path(model).expanduser().is_dir():
+        sys.exit(f"模型目录不存在：{model}（需要 diffusers 目录格式）")
     out_root.mkdir(parents=True, exist_ok=True)
 
     # 不预开 tiling：接缝比 OOM 更不可接受。卡上有没有别人的任务由 supervisor 的
@@ -309,10 +368,12 @@ def main():
         print(f"加载前空闲显存 {free_gb:.0f}GB", flush=True)
     if pre_tiling:
         print("已按 --vae-tiling 开启 VAE tiling（注意：平滑水面会出现等间距接缝）", flush=True)
+    sampling = f"steps={steps or '权重烘焙调度'} true_cfg={args.true_cfg_scale}"
+    print(f"变体 {args.variant}｜模型 {model}｜{sampling}", flush=True)
 
-    pipe, torch = load_pipeline(args.model, args.device, pre_tiling, args.tile_size,
+    pipe, torch = load_pipeline(model, args.device, pre_tiling, args.tile_size,
                                 args.tile_stride)
-    extra = call_kwargs(pipe)
+    extra = call_kwargs(pipe, use_kv_cache=not args.no_kv_cache)
 
     ok = fail = skip = 0
     oom_streak = 0
@@ -342,7 +403,8 @@ def main():
         tmp = dest.with_name(dest.name + ".tmp")
         try:
             try:
-                image = generate(pipe, torch, item, extra)
+                image = generate(pipe, torch, item, extra, steps, args.true_cfg_scale,
+                                 args.negative_prompt)
             except Exception as exc:
                 # OOM 时只清缓存原样重试一次，绝不降级 tiling（接缝不可接受）；
                 # 仍 OOM 就抛出去记 .fail，交给 supervisor 换一张显存充裕的卡。
@@ -353,7 +415,8 @@ def main():
                 except Exception:
                     pass
                 print(f'  [{item["id"]}] 显存不足，清缓存后原样重试（不开 tiling，避免接缝）', flush=True)
-                image = generate(pipe, torch, item, extra)
+                image = generate(pipe, torch, item, extra, steps, args.true_cfg_scale,
+                                 args.negative_prompt)
             export_native_image(image).save(tmp, format="PNG")  # 扩展名不是 .png，必须显式指定格式
             os.replace(tmp, dest)  # 原子落盘，杜绝半写 PNG
             oom_streak = 0

@@ -46,3 +46,8 @@ def data_root():
 def default_model():
     return os.environ.get("MODEL") or os.environ.get("MODEL_DIR") \
         or data_root() + "/models/Qwen-Image-2.1-Turbo"
+
+
+def base_model():
+    """原版 Qwen-Image-2.1（非加速）权重目录；可用 $MODEL_BASE 覆盖。"""
+    return os.environ.get("MODEL_BASE") or data_root() + "/models/Qwen-Image-2.1"
