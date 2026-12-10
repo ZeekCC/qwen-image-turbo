@@ -14,9 +14,6 @@
       → Lanczos 下采样到 1920×1080 → 轻锐化。VAE 解码按 gen_v3 的兜底：加载前空闲显存 < 46GB
       预开 tiling；OOM 时开 tiling 后重试同一张。base 不支持 2k（1088p 峰值已 44GB，2K 必然 OOM）。
   两种工作流的产物目录强制隔离（2k 带 _2k 后缀），避免与 1088p 的图混在一起。
-  --full-frame-decode（整图解码，彻底无接缝）：先预计算全部提示词嵌入存宿主内存，再把文本编码器
-      移回 CPU（NPU 只留 DiT + VAE，省约 16GB），并强制关闭 VAE tiling——2K 的 4.2MP 解码因此
-      不再需要分块。与 --vae-tiling 互斥；OOM 时只清缓存重试一次，仍 OOM 记 .fail 交给 supervisor 换卡。
 全程 bf16（含 VAE）。
 
 两个变体（--variant）：
@@ -47,8 +44,6 @@
         --negative-prompt "无人机、航拍器、水印、CG渲染、模糊"
     # turbo 的 2K 下采样工作流（仅 turbo），产物 → data_ai_studio_2k/
     python scripts/gen_ai_studio.py --workflow 2k --task water_oil --small
-    # 2K 整图解码（无网格接缝）：预计算提示词嵌入 + 文本编码器移回 CPU
-    python scripts/gen_ai_studio.py --workflow 2k --task water_oil --small --full-frame-decode
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
     bash scripts/run_ai_studio.sh --small
@@ -222,112 +217,20 @@ def call_kwargs(pipe, use_kv_cache=True):
     return {}
 
 
-_ENCODE_DIAG_DONE = False
-
-
-def _describe_encode(fn, out):
-    """把 encode_prompt 的签名与返回结构写成人能看的字符串（排查用）。"""
-    import inspect
-
-    items = out if isinstance(out, (tuple, list)) else [out]
-    parts = []
-    for i, item in enumerate(items):
-        shape = getattr(item, "shape", None)
-        parts.append(f"[{i}] {type(item).__name__}"
-                     + (f" shape={tuple(shape)}" if shape is not None else ""))
-    return f"签名 {inspect.signature(fn)}｜返回 {type(out).__name__} len={len(items)}：" \
-           + "，".join(parts)
-
-
-def encode_one(pipe, torch, device, text):
-    """用 pipeline 自带的 encode_prompt 编码一条文本，产物搬回 CPU 存放。
-
-    返回 (prompt_embeds, prompt_embeds_mask)，按形状从返回值里挑（见下方注释）。
-    """
-    import inspect
-
-    fn = getattr(pipe, "encode_prompt", None)
-    if fn is None:
-        sys.exit("当前 pipeline 没有 encode_prompt，无法预计算提示词嵌入（--full-frame-decode 不可用）")
-    params = inspect.signature(fn).parameters
-    kwargs = {}
-    if "device" in params:
-        kwargs["device"] = device
-    if "num_images_per_prompt" in params:
-        kwargs["num_images_per_prompt"] = 1
-    with torch.no_grad():
-        out = fn(text, **kwargs)
-    if not isinstance(out, (tuple, list)):
-        sys.exit(f"encode_prompt 返回值不是元组：{type(out).__name__}｜{_describe_encode(fn, out)}")
-    # 实测 diffusers 0.41.0 返回 3 元组 (prompt_embeds, image_pad_mask, prompt_embeds_mask)：
-    # 文生图没有条件图像，第 2 项是 None，真正的文本 mask 在第 3 项。所以不按固定下标取，
-    # 改成按形状挑：embeds = 第一个 3 维张量；mask = 第一个末维等于序列长度的 2 维张量。
-    embeds = next((t for t in out if torch.is_tensor(t) and t.ndim == 3), None)
-    if embeds is None:
-        sys.exit("encode_prompt 没有返回 3 维的 prompt_embeds｜" + _describe_encode(fn, out))
-    seq = embeds.shape[1]
-    mask = next((t for t in out if torch.is_tensor(t) and t.ndim == 2 and t.shape[-1] == seq), None)
-    if mask is None:
-        sys.exit("encode_prompt 没有返回与序列长度匹配的 2 维 prompt_embeds_mask｜"
-                 + _describe_encode(fn, out))
-    global _ENCODE_DIAG_DONE
-    if not _ENCODE_DIAG_DONE:
-        _ENCODE_DIAG_DONE = True
-        print(f"encode_prompt 签名：{inspect.signature(fn)}", flush=True)
-        print(f"encode_prompt 返回：{_describe_encode(fn, out)}", flush=True)
-    return embeds.detach().to("cpu"), mask.detach().to("cpu")
-
-
-def precompute_prompt_embeds(pipe, torch, device, plan, negative_prompt="", need_negative=False):
-    """把计划里所有提示词先编码好，产物放宿主内存（按 id 返回）。
-
-    之后把文本编码器移回 CPU，NPU 上只留 DiT + VAE，省出约 16GB 给 2K 整图解码 / base 的 CFG。
-    """
-    result = {}
-    total = 0
-    for i, item in enumerate(plan, 1):
-        embeds, mask = encode_one(pipe, torch, device, item["prompt"])
-        entry = {"embeds": embeds, "mask": mask}
-        if need_negative:
-            neg_embeds, neg_mask = encode_one(pipe, torch, device, negative_prompt)
-            entry["neg_embeds"] = neg_embeds
-            entry["neg_mask"] = neg_mask
-        result[item["id"]] = entry
-        total += sum(t.numel() * t.element_size() for t in entry.values() if torch.is_tensor(t))
-        if i == 1:
-            shapes = {k: tuple(t.shape) for k, t in entry.items()}
-            print(f"提示词嵌入形状（首条）：{shapes}", flush=True)
-        if i % 50 == 0 or i == len(plan):
-            print(f"  提示词编码 {i}/{len(plan)}，累计 {total / 1024**3:.2f}GB（宿主内存）", flush=True)
-    return result
-
-
 def generate(pipe, torch, item, extra, steps=0, true_cfg=1.0, negative_prompt="",
-             render_size=RENDER_SIZE, embeds=None, device="npu:0"):
+             render_size=RENDER_SIZE):
     """turbo 不传 steps / cfg（保持权重烘焙的 8 步调度与 CFG=1）；
     base 必须显式传 num_inference_steps（权重没有 sample_sigmas）；
-    只有 true_cfg>1 才传 true_cfg_scale 与 negative_prompt（CFG 的负向分支）；
-    embeds 非空时改传预计算的 prompt_embeds（文本编码器已移回 CPU）。"""
+    只有 true_cfg>1 才传 true_cfg_scale 与 negative_prompt（CFG 的负向分支）。"""
     kwargs = dict(extra)
     if steps > 0:
         kwargs["num_inference_steps"] = steps
     if true_cfg > 1.0:
         kwargs["true_cfg_scale"] = true_cfg
-    if embeds is not None:
-        kwargs["prompt_embeds"] = embeds["embeds"].to(device)
-        kwargs["prompt_embeds_mask"] = embeds["mask"].to(device)
-        if true_cfg > 1.0:
-            if "neg_embeds" not in embeds:
-                sys.exit("开了 CFG 但预计算时没有负向嵌入，无法生成")
-            kwargs["negative_prompt_embeds"] = embeds["neg_embeds"].to(device)
-            kwargs["negative_prompt_embeds_mask"] = embeds["neg_mask"].to(device)
-    elif true_cfg > 1.0:
         kwargs["negative_prompt"] = negative_prompt
     gen = torch.Generator(device="cpu").manual_seed(item["seed"])
-    call = {"width": render_size[0], "height": render_size[1], "generator": gen, **kwargs}
-    if embeds is None:
-        call["prompt"] = item["prompt"]
-    return pipe(**call).images[0]
+    return pipe(prompt=item["prompt"], width=render_size[0], height=render_size[1],
+                generator=gen, **kwargs).images[0]
 
 
 def probe_free_hbm_gb():
@@ -450,9 +353,6 @@ def main():
     ap.add_argument("--seed-salt", type=int, default=0, help="质检淘汰补图时换种子")
     ap.add_argument("--vae-tiling", action="store_true",
                     help="native1088 默认关闭（接缝不可接受）；2k 在加载前空闲显存 < 46GB 时自动预开")
-    ap.add_argument("--full-frame-decode", action="store_true",
-                    help="整图解码（彻底无接缝）：先预计算全部提示词嵌入，再把文本编码器移回 CPU"
-                         "（省约 16GB），并强制关闭 VAE tiling；与 --vae-tiling 互斥")
     ap.add_argument("--tile-size", type=int, default=0,
                     help="默认 native1088=512 / 2k=1024（沿用 gen_v3）")
     ap.add_argument("--tile-stride", type=int, default=0,
@@ -474,8 +374,6 @@ def main():
     if is_2k and is_base:
         sys.exit("--workflow 2k 只支持 turbo：base 在 1088p 峰值已约 44GB，2K（16512 latent token）"
                  "必然 OOM，且超出原版 scheduler 的 max_image_seq_len=8192。")
-    if args.full_frame_decode and args.vae_tiling:
-        sys.exit("--full-frame-decode 与 --vae-tiling 互斥：整图解码就是要彻底去掉分块接缝")
     model = args.model or (base_model() if is_base else default_model())
     steps = args.steps if args.steps is not None else (40 if is_base else 0)
     if steps < 0:
@@ -522,7 +420,6 @@ def main():
         print(f"MODEL={model}")
         print(f"STEPS={steps}")
         print(f"TRUE_CFG={args.true_cfg_scale}")
-        print(f"FULL_FRAME={1 if args.full_frame_decode else 0}")
         return
 
     if not Path(model).expanduser().is_dir():
@@ -532,13 +429,11 @@ def main():
     # native1088 不预开 tiling：接缝比 OOM 更不可接受，卡上有没有别人的任务由 supervisor 的
     # SKIP_IF_USED_MB 决定；真 OOM 时清缓存重试一次，仍不行就记 .fail 让 supervisor 换卡。
     # 2k 沿用 gen_v3：加载前空闲显存 < 46GB 就预开 tiling（4.2MP 的 VAE 解码会 OOM）。
-    # --full-frame-decode：预计算提示词嵌入 + 文本编码器移回 CPU 腾出约 16GB，全程不开 tiling。
     pre_tiling = bool(args.vae_tiling)
     free_gb = probe_free_hbm_gb()
     if free_gb is not None:
         print(f"加载前空闲显存 {free_gb:.0f}GB", flush=True)
-    if (is_2k and not pre_tiling and not args.full_frame_decode
-            and free_gb is not None and free_gb < TILING_PRECHECK_GB):
+    if is_2k and not pre_tiling and free_gb is not None and free_gb < TILING_PRECHECK_GB:
         pre_tiling = True
         print(f"加载前空闲显存 {free_gb:.0f}GB < {TILING_PRECHECK_GB}GB，预开 VAE tiling"
               "（质检留意网格接缝）", flush=True)
@@ -552,24 +447,6 @@ def main():
                                 manual_override=not is_2k)
     extra = call_kwargs(pipe, use_kv_cache=not args.no_kv_cache)
     tiling_on = pre_tiling
-
-    embeds_map = None
-    if args.full_frame_decode:
-        need_negative = args.true_cfg_scale > 1.0
-        print(f"整图解码：预计算 {len(plan)} 条提示词嵌入"
-              f"{'（含负向）' if need_negative else ''}…", flush=True)
-        embeds_map = precompute_prompt_embeds(pipe, torch, args.device, plan,
-                                             args.negative_prompt, need_negative)
-        pipe.text_encoder.to("cpu")
-        try:
-            torch.npu.empty_cache()
-        except Exception:
-            pass
-        free_after = probe_free_hbm_gb()
-        msg = "文本编码器已移回 CPU，NPU 上只留 DiT + VAE"
-        if free_after is not None:
-            msg += f"；当前空闲显存 {free_after:.1f}GB"
-        print(msg, flush=True)
 
     ok = fail = skip = 0
     oom_streak = 0
@@ -597,11 +474,10 @@ def main():
 
         t0 = time.time()
         tmp = dest.with_name(dest.name + ".tmp")
-        emb = embeds_map.get(item["id"]) if embeds_map else None
         try:
             try:
                 image = generate(pipe, torch, item, extra, steps, args.true_cfg_scale,
-                                 args.negative_prompt, render_size, emb, args.device)
+                                 args.negative_prompt, render_size)
             except Exception as exc:
                 if not is_oom(exc):
                     raise
@@ -609,14 +485,7 @@ def main():
                     torch.npu.empty_cache()
                 except Exception:
                     pass
-                if args.full_frame_decode:
-                    # 整图解码：绝不开 tiling（接缝不可接受），清缓存原样重试一次，
-                    # 仍 OOM 就记 .fail 让 supervisor 换一张显存更充裕的卡。
-                    print(f'  [{item["id"]}] 显存不足，清缓存后原样重试'
-                          "（整图解码，不开 tiling）", flush=True)
-                    image = generate(pipe, torch, item, extra, steps, args.true_cfg_scale,
-                                     args.negative_prompt, render_size, emb, args.device)
-                elif is_2k:
+                if is_2k:
                     # 2k 沿用 gen_v3：4.2MP 的 VAE 解码 OOM 时开 tiling 后重试同一张
                     if tiling_on:
                         raise
@@ -625,14 +494,14 @@ def main():
                     tiling_on = enable_vae_tiling(pipe, tile_size, tile_stride,
                                                    manual_override=False)
                     image = generate(pipe, torch, item, extra, steps, args.true_cfg_scale,
-                                     args.negative_prompt, render_size, emb, args.device)
+                                     args.negative_prompt, render_size)
                 else:
                     # native1088：只清缓存原样重试一次，绝不降级 tiling（接缝不可接受）；
                     # 仍 OOM 就抛出去记 .fail，交给 supervisor 换一张显存充裕的卡。
                     print(f'  [{item["id"]}] 显存不足，清缓存后原样重试'
                           "（不开 tiling，避免接缝）", flush=True)
                     image = generate(pipe, torch, item, extra, steps, args.true_cfg_scale,
-                                     args.negative_prompt, render_size, emb, args.device)
+                                     args.negative_prompt, render_size)
             export_image(image, args.workflow).save(tmp, format="PNG")  # 扩展名不是 .png，必须显式指定格式
             os.replace(tmp, dest)  # 原子落盘，杜绝半写 PNG
             oom_streak = 0
