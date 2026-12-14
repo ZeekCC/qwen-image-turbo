@@ -103,7 +103,7 @@ def report(plan):
         print("   场景群：" + _fmt_dist(items, "scene_group", PD.SCENE_GROUPS, PD.SCENE_LABELS))
         print("   桶型分布：" + _fmt_dist(items, "bin_group", PD.BIN_GROUPS, PD.BIN_LABELS))
         print("   满溢程度：" + _fmt_dist(items, "overflow_level", PD.OVERFLOW_LEVELS, PD.OVERFLOW_LABELS))
-        print("   视角分布：" + _fmt_dist(items, "view_type", ("steep_oblique", "near_vertical"), PD.VIEW_LABELS))
+        print("   视角分布：" + _fmt_dist(items, "view_type", ("near_vertical", "steep_oblique"), PD.VIEW_LABELS))
         print("   光影分布：" + _fmt_dist(
             items, "light_type", ("overcast", "sunny_shadow", "sunny_bright", "evening_damp"), PD.LIGHT_LABELS,
         ))
