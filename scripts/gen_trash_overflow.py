@@ -38,7 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from env_local import base_model, data_root, load_env_local  # noqa: E402
+from env_local import base_model, data_root, default_model, load_env_local  # noqa: E402
 from prompts import prompt_data_trash_overflow as PD  # noqa: E402
 
 load_env_local()
@@ -192,11 +192,12 @@ def call_kwargs(pipe, use_kv_cache=True):
     return {}
 
 
-def generate(pipe, torch, item, extra, steps=40, true_cfg=1.0, negative_prompt=""):
-    """原版 Qwen-Image-2.1（base）必须显式传 num_inference_steps（默认 40）；
-    仅 true_cfg>1 才传 true_cfg_scale 与 negative_prompt。"""
+def generate(pipe, torch, item, extra, steps=0, true_cfg=1.0, negative_prompt=""):
+    """turbo 不传 steps / cfg（保持权重烘焙的 8 步 sample_sigmas 与 CFG=1）；
+    base 必须显式传 num_inference_steps（默认 40）；仅 true_cfg>1 才传 true_cfg_scale 与 negative_prompt。"""
     kwargs = dict(extra)
-    kwargs["num_inference_steps"] = steps
+    if steps > 0:
+        kwargs["num_inference_steps"] = steps
     if true_cfg > 1.0:
         kwargs["true_cfg_scale"] = true_cfg
         kwargs["negative_prompt"] = negative_prompt
@@ -261,13 +262,16 @@ def guard_out_dir(path):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="垃圾桶满溢检测（1400 张纯正样本）文生图（仅使用 Qwen-Image-2.1 原版 base）")
+        description="垃圾桶满溢检测（1400 张纯正样本）文生图（Qwen-Image-2.1 base / Turbo）")
+    ap.add_argument("--variant", choices=("base", "turbo"), default="base",
+                    help="base（默认）：原版 40 步、不开 CFG；turbo：沿用权重烘焙的 8 步调度、CFG=1")
     ap.add_argument("--model", default=None,
-                    help="默认取 $MODEL_BASE（$DATA_ROOT/models/Qwen-Image-2.1 原版权重，不使用 turbo）")
+                    help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_trash_overflow；--small / --count 时追加 _nN")
-    ap.add_argument("--steps", type=int, default=40,
-                    help="原版 Qwen-Image-2.1 推理步数（默认 40；权重无 sample_sigmas，必须大于 0）")
+                    help="默认 $DATA_ROOT/outputs/data_trash_overflow（turbo 为 data_trash_overflow_turbo）；"
+                         "--small / --count 时追加 _nN")
+    ap.add_argument("--steps", type=int, default=None,
+                    help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
     ap.add_argument("--true-cfg-scale", type=float, default=1.0,
                     help=">1 才开 CFG，且必须同时给 --negative-prompt；每步计算量与显存都翻倍")
     ap.add_argument("--negative-prompt", default="", help="仅 --true-cfg-scale>1 时生效")
@@ -298,13 +302,14 @@ def main():
     if args.count < 0:
         sys.exit("--count 不能为负")
 
-    model = args.model or base_model()
-    steps = args.steps
-    if steps <= 0:
+    is_turbo = args.variant == "turbo"
+    model = args.model or (default_model() if is_turbo else base_model())
+    steps = args.steps if args.steps is not None else (0 if is_turbo else 40)
+    if steps < 0 or (not is_turbo and steps <= 0):
         sys.exit("原版 Qwen-Image-2.1 权重无 sample_sigmas，--steps 必须大于 0（推荐 40）")
     if args.true_cfg_scale > 1.0 and not args.negative_prompt.strip():
         sys.exit("--true-cfg-scale>1 必须同时给 --negative-prompt，否则 CFG 没有负向分支")
-    log_tag = "trash_overflow_base"
+    log_tag = "trash_overflow_turbo" if is_turbo else "trash_overflow_base"
 
     counts = counts_for(args.small, args.count)
     plan = build_plan(args.task, counts, args.seed_salt)
@@ -316,7 +321,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_trash_overflow"
+        dir_name = "data_trash_overflow_turbo" if is_turbo else "data_trash_overflow"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
@@ -340,7 +345,7 @@ def main():
         for t in PD.TASKS:
             print(f"EXPECTED_{t}={sum(1 for item in plan if item['task'] == t)}")
         print(f"OUT_DIR={out_root}")
-        print("VARIANT=base")
+        print(f"VARIANT={args.variant}")
         print(f"LOG_TAG={log_tag}")
         print(f"MODEL={model}")
         print(f"STEPS={steps}")
@@ -348,7 +353,7 @@ def main():
         return
 
     if not Path(model).expanduser().is_dir():
-        sys.exit(f"模型目录不存在：{model}（需要 diffusers 目录格式的 Qwen-Image-2.1 原版权重）")
+        sys.exit(f"模型目录不存在：{model}（需要 diffusers 目录格式权重）")
     out_root.mkdir(parents=True, exist_ok=True)
 
     pre_tiling = bool(args.vae_tiling)
@@ -357,8 +362,8 @@ def main():
         print(f"加载前空闲显存 {free_gb:.0f}GB", flush=True)
     if pre_tiling:
         print("已按 --vae-tiling 开启 VAE tiling（注意：平整路面与地砖可能出现等间距接缝）", flush=True)
-    sampling = f"steps={steps} true_cfg={args.true_cfg_scale}"
-    print(f"变体 base（Qwen-Image-2.1 原版）｜模型 {model}｜{sampling}", flush=True)
+    sampling = f"steps={steps or '权重烘焙8步调度'} true_cfg={args.true_cfg_scale}"
+    print(f"变体 {args.variant}｜模型 {model}｜{sampling}", flush=True)
 
     pipe, torch = load_pipeline(model, args.device, pre_tiling, args.tile_size,
                                 args.tile_stride)

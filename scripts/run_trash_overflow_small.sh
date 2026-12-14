@@ -22,7 +22,14 @@ if [ -f "$SCRIPT_DIR/env.local.sh" ]; then
 fi
 
 DATA_ROOT="${DATA_ROOT:-/data_1/shixi/shixi_gaoang}"
-PILOT_OUT="${PILOT_OUT:-$DATA_ROOT/outputs/data_trash_overflow_v3_n15}"
+DEFAULT_PILOT="$DATA_ROOT/outputs/data_trash_overflow_v3_n15"
+for arg in "$@"; do
+    if [ "$arg" = "turbo" ] || [ "$arg" = "--variant=turbo" ]; then
+        DEFAULT_PILOT="$DATA_ROOT/outputs/data_trash_overflow_v3_turbo_n15"
+        break
+    fi
+done
+PILOT_OUT="${PILOT_OUT:-$DEFAULT_PILOT}"
 
 N="${N:-2}" bash "$SCRIPT_DIR/run_trash_overflow.sh" \
     --small \
