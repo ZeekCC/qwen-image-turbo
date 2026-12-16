@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""横幅与道路护栏三类文生图 v3（默认 Qwen-Image-2.1 原版 Base 40 步，40~80m 高空航拍视角 + 1:1 人幅配比版）
+"""横幅与道路护栏三类文生图 v4（默认 Qwen-Image-2.1 原版 Base 40 步，中空 32°~45° 斜俯航拍视角 + 胸腹立面朝前版）
 
-提示词数据在 prompts/prompt_data_banner_guardrail.py（v3）：
-  - people_banner     人员拉横幅检测（700 张：50~80m 高空斜俯拍；50% 人拉横幅 [常规175+抗议175] : 50% 架子/矮墙旁 [宣传175+抗议175]）
-  - banner_text       横幅及横幅文字识别（700 张：40~65m 高空中长焦斜俯拍、14~22 字多字、单/双/三行排版、红白蓝 4 色）
-  - guardrail_damage  道路护栏破损检测（700 张：45~75m 高空陡斜俯拍、10% 正上方 + 90% 路侧正侧/斜侧方、40% 水泥路多元场景）
+提示词数据在 prompts/prompt_data_banner_guardrail.py（v4）：
+  - people_banner     人员拉横幅检测（700 张：25~38m / 俯角 35°~45° 中空斜俯拍；50% 人拉横幅 [常规175+抗议175] : 50% 架子/矮墙旁 [宣传175+抗议175]）
+  - banner_text       横幅及横幅文字识别（700 张：20~32m / 俯角 32°~42° 中空中长焦斜俯拍、14~22 字多字、单/双/三行排版、红白蓝 4 色）
+  - guardrail_damage  道路护栏破损检测（700 张：路侧 22~36m / 俯角 32°~44° 中空斜俯拍、10% 正上方 + 90% 路侧正侧/斜侧方、40% 水泥路多元场景）
 
-默认输出 $DATA_ROOT/outputs/data_banner_guardrail_v3/（与旧版 data_banner_guardrail/ 及 v2 严格物理隔离），
+默认输出 $DATA_ROOT/outputs/data_banner_guardrail_v4/（与旧版 data_banner_guardrail/ 及 v2/v3 严格物理隔离），
 **不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 模型与采样策略：
   - base（默认）：读取 $MODEL_BASE（缺省 $DATA_ROOT/models/Qwen-Image-2.1），原版权重无 sample_sigmas，
     默认 --steps 40 --true-cfg-scale 1.0（不开 CFG、不传 negative_prompt）；
   - turbo（可选）：--variant turbo 读取 $MODEL，保持权重烘焙的 8 步调度与 CFG=1，隔离输出到
-    data_banner_guardrail_v3_turbo/；
+    data_banner_guardrail_v4_turbo/；
   - 分辨率原生以 1920×1088 渲染（对齐 32），裁去上下各 4 行 + 轻锐化导出 1920×1080 RGB PNG；全程 bf16（含 VAE）。
 
 **VAE tiling 默认全程关闭**：避免默认 tile 在水泥/沥青路面与纯色横幅上留下 192px 等间距网格接缝。
@@ -23,8 +23,8 @@ OOM 时先清缓存原样重试一次，仍 OOM 则记 .fail 并在连续达 --m
 用法：
     python scripts/gen_banner_guardrail.py --dry-run               # 看全量计划、多维配比统计与示例（不加载模型）
     python scripts/gen_banner_guardrail.py --dry-run --small       # 看 30 张试跑计划（每类前 10 张全维度覆盖）
-    python scripts/gen_banner_guardrail.py --small                 # 试跑：每类 10 张，共 30 张 → data_banner_guardrail_v3_n10/
-    python scripts/gen_banner_guardrail.py                         # 全量：每类 700 张，共 2100 张 → data_banner_guardrail_v3/
+    python scripts/gen_banner_guardrail.py --small                 # 试跑：每类 10 张，共 30 张 → data_banner_guardrail_v4_n10/
+    python scripts/gen_banner_guardrail.py                         # 全量：每类 700 张，共 2100 张 → data_banner_guardrail_v4/
     python scripts/gen_banner_guardrail.py --task guardrail_damage # 只跑一类
     python scripts/gen_banner_guardrail.py --seed-salt 2           # 质检淘汰后换种子补图
 
@@ -272,29 +272,31 @@ def export_native_image(image):
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """与所有既有数据集及 v1/v2 旧目录严格隔离，base 与 turbo 之间也强制隔离。"""
+    """与所有既有数据集及 v1/v2/v3 旧目录严格隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_ai_studio", "data_fire_lane", "data_trash_overflow",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务只写 data_banner_guardrail_v3* 目录。")
+        sys.exit(f"拒绝写入 {path}：本任务只写 data_banner_guardrail_v4* 目录。")
     name = path.name
     if (
         name == "data_banner_guardrail"
         or name.startswith("data_banner_guardrail_n")
         or name == "data_banner_guardrail_v2"
         or name.startswith("data_banner_guardrail_v2_")
+        or name == "data_banner_guardrail_v3"
+        or name.startswith("data_banner_guardrail_v3_")
     ):
-        sys.exit(f"拒绝写入 {path}：这是 v1/v2 旧批次目录，v3 必须写入 data_banner_guardrail_v3* 以免新旧图混写或误跳过。")
+        sys.exit(f"拒绝写入 {path}：这是 v1/v2/v3 旧批次目录，v4 必须写入 data_banner_guardrail_v4* 以免新旧图混写或误跳过。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
-    if variant == "base" and name.startswith("data_banner_guardrail_v3_turbo"):
+    if variant == "base" and name.startswith("data_banner_guardrail_v4_turbo"):
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_banner_guardrail_v3" or name.startswith("data_banner_guardrail_v3_n")
+        name == "data_banner_guardrail_v4" or name.startswith("data_banner_guardrail_v4_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_banner_guardrail_v3_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_banner_guardrail_v4_turbo*）。")
 
 
 def _print_samples(plan):
@@ -310,13 +312,13 @@ def _print_samples(plan):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="横幅与道路护栏三类文生图 v3（默认 Qwen-Image-2.1 Base 40 步，兼容 Turbo）")
+        description="横幅与道路护栏三类文生图 v4（默认 Qwen-Image-2.1 Base 40 步，兼容 Turbo）")
     ap.add_argument("--variant", choices=("base", "turbo"), default="base",
                     help="base（默认）：原版 40 步、不开 CFG；turbo：沿用权重烘焙的 8 步调度、CFG=1")
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_banner_guardrail_v3（turbo 为 data_banner_guardrail_v3_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_banner_guardrail_v4（turbo 为 data_banner_guardrail_v4_turbo）；"
                          "--small / --count 非 700 时自动追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -357,7 +359,7 @@ def main():
         sys.exit("原版 Qwen-Image-2.1 权重无 sample_sigmas，--steps 必须大于 0（推荐 40）")
     if args.true_cfg_scale > 1.0 and not args.negative_prompt.strip():
         sys.exit("--true-cfg-scale>1 必须同时给 --negative-prompt，否则 CFG 没有负向分支")
-    log_tag = "banner_guardrail_v3_turbo" if is_turbo else "banner_guardrail_v3_base"
+    log_tag = "banner_guardrail_v4_turbo" if is_turbo else "banner_guardrail_v4_base"
 
     counts = counts_for(args.small, args.count)
     plan = build_plan(args.task, counts, args.seed_salt)
@@ -369,7 +371,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_banner_guardrail_v3_turbo" if is_turbo else "data_banner_guardrail_v3"
+        dir_name = "data_banner_guardrail_v4_turbo" if is_turbo else "data_banner_guardrail_v4"
         out_root = Path(data_root()) / "outputs" / dir_name
         per_cls = counts[PD.TASKS[0]]
         if args.small or (args.count and per_cls != PD.PER_CLASS):
