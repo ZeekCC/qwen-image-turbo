@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 横幅与道路护栏三类文生图 v2 动态多卡 supervisor（默认 Qwen-Image-2.1 原版 Base 40 步，兼容 Turbo）。
+# 横幅与道路护栏三类文生图 v3 动态多卡 supervisor（默认 Qwen-Image-2.1 原版 Base 40 步，兼容 Turbo）。
 #
 # 工作方式：
 #   1. 从 gen_banner_guardrail.py --dry-run 解析计划总数、每类张数、隔离输出目录、模型路径与日志标签；
@@ -10,16 +10,16 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_banner_guardrail.sh --small              # 试跑：每类 10 张（共 30 张，Base 40步）→ data_banner_guardrail_v2_n10/
-#   bash scripts/run_banner_guardrail.sh                      # 全量：每类 700 张（共 2100 张，Base 40步）→ data_banner_guardrail_v2/
+#   bash scripts/run_banner_guardrail.sh --small              # 试跑：每类 10 张（共 30 张，Base 40步）→ data_banner_guardrail_v3_n10/
+#   bash scripts/run_banner_guardrail.sh                      # 全量：每类 700 张（共 2100 张，Base 40步）→ data_banner_guardrail_v3/
 #   bash scripts/run_banner_guardrail.sh --task banner_text   # 只跑一类
 #   N=3 bash scripts/run_banner_guardrail.sh                  # 用 3 张卡
-#   bash scripts/run_banner_guardrail.sh --variant turbo --small # 用 Turbo 8 步试跑 → data_banner_guardrail_v2_turbo_n10/
+#   bash scripts/run_banner_guardrail.sh --variant turbo --small # 用 Turbo 8 步试跑 → data_banner_guardrail_v3_turbo_n10/
 #   MODEL_BASE=/data_1/.../models/Qwen-Image-2.1 bash scripts/run_banner_guardrail.sh --small
 #
 # 建议在 tmux 里跑，断线不掉：
-#   tmux new -s banner_v2_small 'bash scripts/run_banner_guardrail.sh --small; bash'
-#   tmux new -s banner_v2 'bash scripts/run_banner_guardrail.sh; bash'
+#   tmux new -s banner_v3_small 'bash scripts/run_banner_guardrail.sh --small; bash'
+#   tmux new -s banner_v3 'bash scripts/run_banner_guardrail.sh; bash'
 
 set -u
 
@@ -89,7 +89,7 @@ done < <(printf '%s\n' "$INFO" | grep '^EXPECTED_')
 if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ -z "$MODEL" ] || [ "${#TASK_EXPECTED[@]}" -eq 0 ]; then
     echo "解析计划失败（缺少总数、输出目录、模型路径或类别数量）"; exit 1
 fi
-[ -z "$LOG_TAG" ] && LOG_TAG="banner_guardrail_v2_base"
+[ -z "$LOG_TAG" ] && LOG_TAG="banner_guardrail_v3_base"
 if [ ! -f "$MODEL/model_index.json" ]; then
     echo "模型目录不对：$MODEL（需要 diffusers 目录格式权重，含 model_index.json）"
     echo "base 权重默认在 \$DATA_ROOT/models/Qwen-Image-2.1，可用 MODEL_BASE=... 或 --model 指定"
