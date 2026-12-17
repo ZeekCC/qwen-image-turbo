@@ -1,0 +1,31 @@
+﻿本类图片 100 张。不同提示词逐条保留，图像对应关系见逐图提示词与来源.json。
+
+提示词编号：62e6cbbc8900a89e
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: grey limestone slope. Lighting: soft overcast daylight.
+
+提示词编号：d740c77cffd06931
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: grey limestone slope. Lighting: late afternoon sunlight.
+
+提示词编号：08950b9c2df3346e
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: brown sandstone slope. Lighting: soft overcast daylight.
+
+提示词编号：380108849b696c44
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: brown sandstone slope. Lighting: late afternoon sunlight.
+
+提示词编号：5ef870398acb91b7
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: granite hillside. Lighting: soft overcast daylight.
+
+提示词编号：2c584c83bb3f3707
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: granite hillside. Lighting: late afternoon sunlight.
+
+提示词编号：1b00dbdabfd82e2f
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: weathered layered rock slope. Lighting: soft overcast daylight.
+
+提示词编号：d752d9656774a349
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: weathered layered rock slope. Lighting: late afternoon sunlight.
+
+提示词编号：c2d9b91898e7e66f
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: steep sparsely vegetated rocky hillside. Lighting: soft overcast daylight.
+
+提示词编号：3e6eff1c1a17d6c0
+Vertical aerial drone survey photograph from 90 meters altitude. The entire winding mountain road and a broad adjacent rocky hillside occupy the frame, with tree crowns visible from above. A small recent rockfall below a fractured rock outcrop has scattered angular grey stones down the slope onto the road shoulder and one lane. The stones are small relative to the road width. Coherent natural terrain, realistic perspective, natural daylight, detailed road inspection photography. Context: steep sparsely vegetated rocky hillside. Lighting: late afternoon sunlight.

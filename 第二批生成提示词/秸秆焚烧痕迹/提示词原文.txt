@@ -1,0 +1,16 @@
+﻿本类图片 100 张。不同提示词逐条保留，图像对应关系见逐图提示词与来源.json。
+
+提示词编号：63880f2691ee5a5e
+High-altitude drone photograph looking straight DOWN at several harvested fields with crop rows and green neighboring farmland. Within a field, uneven straw burning has left several broad charcoal-black patches of DIFFERENT sizes, loosely connected by narrow scorched areas. Their soft ragged outlines meander across crop rows. Golden unburned stubble remains in broad gaps and small islands. The burn occupies about half of the field and does not trace the field boundary. Charred stubble texture, natural uneven burn intensity. No smoke, no flames, no graphic symbols.
+
+提示词编号：44f6386546e8737d
+High-altitude drone photograph looking straight DOWN at harvested farmland. Inside one tan stubble field, several broad uneven charcoal-black burn patches have gently irregular ragged margins, small gaps and unburned islands. They occupy half the field, independent of the rectangular field boundary. Visible crop rows and charred straw continue through the patches. Green and pale brown neighboring plots remain visible. A few translucent grey-blue smoke wisps drift together toward the upper right from burn edges. Natural fire aftermath, no sharp branching inkblot, no large flames.
+
+提示词编号：0cd0b6c535cfabad
+Vertical drone photograph from 90m of a harvested wheat field beside green farmland. Recent uneven straw burning has left a broad blackened swath across part of the field, with a broken irregular front and several smaller disconnected scorched areas. Black charred stubble is interspersed with grey ash, and standing golden stubble remains in uneven pockets. Visible parallel harvest rows run through burned and unburned ground. Burn boundaries are patchy and diffuse at small scale, unrelated to the rectangular plot edge. Ordinary documentary aerial photograph, clear air, no smoke.
+
+提示词编号：a24397bb4dc49285
+Vertical drone photograph from 90m of harvested wheat farmland. Part of a field has burned unevenly: a broad charcoal-black swath with a broken irregular front, small disconnected scars and untouched golden straw pockets. Charred stems and grey ash retain the parallel harvest-row texture. The boundary follows uneven fuel consumption, not a rectangle or decorative shape. Neighboring green and tan plots remain visible. Thin translucent grey-blue smoke drifts sideways from two edges, leaving the ground visible. Ordinary documentary aerial photograph, no large flames.
+
+提示词编号：7dab598830a9df47
+Real drone inspection photograph, steep downward aerial view from 65 meters, no horizon, natural daylight. A patchwork of harvested fields and green crops. In one harvested field a broad meandering black burn scar branches into ragged thin fingers and disconnected small patches, separated by untouched tan straw. The outer field boundary remains regular, but the black scar is irregular and occupies only half the field. Charred stubble and crop rows are visible. Sparse translucent grey-blue smoke drifts diagonally in one consistent wind direction from a few scar edges. No solid black rectangular field.

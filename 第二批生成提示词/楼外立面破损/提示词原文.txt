@@ -1,0 +1,31 @@
+﻿本类图片 100 张。不同提示词逐条保留，图像对应关系见逐图提示词与来源.json。
+
+提示词编号：129fc354d9ba7657
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: white plaster facade. Lighting: soft overcast daylight.
+
+提示词编号：f79c6ead78851a27
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: white plaster facade. Lighting: late afternoon sunlight.
+
+提示词编号：8b7226b3a4b5172f
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: beige painted facade. Lighting: soft overcast daylight.
+
+提示词编号：a7982e2b58c4ec59
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: beige painted facade. Lighting: late afternoon sunlight.
+
+提示词编号：a822c705da9331a7
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: light grey plaster facade. Lighting: soft overcast daylight.
+
+提示词编号：7f666991da5b05dd
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: light grey plaster facade. Lighting: late afternoon sunlight.
+
+提示词编号：6a966bfd83243f1d
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: cream residential facade. Lighting: soft overcast daylight.
+
+提示词编号：2df62f950d407edb
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: cream residential facade. Lighting: late afternoon sunlight.
+
+提示词编号：3c0ae4191f12315c
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: pale pink plaster facade. Lighting: soft overcast daylight.
+
+提示词编号：fbedfa5300fb9611
+Real drone inspection photo looking steeply downward at an OCCUPIED maintained apartment building. Include roof edge, street and planted courtyard far below. All glazed windows intact, orderly balconies with a few plants. Only ONE localized irregular patch of exterior plaster has detached, exposing rough concrete and several fine cracks on the vertical wall. Most facade clean and intact. Realistic architecture and scale, natural daylight. No abandoned building, broken windows, rubble, demolition, sky, text or watermark. Context: pale pink plaster facade. Lighting: late afternoon sunlight.

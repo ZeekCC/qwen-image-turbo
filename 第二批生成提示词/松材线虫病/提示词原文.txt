@@ -1,0 +1,31 @@
+﻿本类图片 100 张。不同提示词逐条保留，图像对应关系见逐图提示词与来源.json。
+
+提示词编号：ddbcd0490260e45b
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: dense pine woodland. Lighting: soft overcast daylight.
+
+提示词编号：6fa3f8184d2a4fad
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: dense pine woodland. Lighting: late afternoon sunlight.
+
+提示词编号：1b7e3a00d1826fad
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: mixed age pine stand. Lighting: soft overcast daylight.
+
+提示词编号：305e6fb9d7f74493
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: mixed age pine stand. Lighting: late afternoon sunlight.
+
+提示词编号：8ff6df6e31d88431
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: pine forest edge. Lighting: soft overcast daylight.
+
+提示词编号：9806cb9fe9c84bf5
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: pine forest edge. Lighting: late afternoon sunlight.
+
+提示词编号：f37e76b1d29ad4dd
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: open pine canopy. Lighting: soft overcast daylight.
+
+提示词编号：e8ca4b5cbbba606a
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: open pine canopy. Lighting: late afternoon sunlight.
+
+提示词编号：c76e57733c7fe71f
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: hillside pine plantation. Lighting: soft overcast daylight.
+
+提示词编号：1bb06a4eb72b6ca6
+Single real drone forest survey photograph, camera vertically down, pine tree crowns seen from directly above. Healthy green evergreen pines form most of a southern China summer forest. Scattered individual pine crowns show yellow-ochre needle discoloration and several rust-brown dying crowns among healthy neighbors, resembling pine-wilt symptoms. Natural irregular crown sizes and spacing, understory visible in gaps, ordinary daylight. No autumn broadleaf forest, fire, smoke, logging, giant insects, labels or collage. Context: hillside pine plantation. Lighting: late afternoon sunlight.

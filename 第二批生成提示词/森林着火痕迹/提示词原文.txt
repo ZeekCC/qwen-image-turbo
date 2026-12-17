@@ -1,0 +1,31 @@
+﻿本类图片 100 张。不同提示词逐条保留，图像对应关系见逐图提示词与来源.json。
+
+提示词编号：cdfd5a31b8852786
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: dense woodland. Lighting: soft overcast daylight.
+
+提示词编号：b9448a39031f73cf
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: dense woodland. Lighting: late afternoon sunlight.
+
+提示词编号：9ff2cfdaffbce39e
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: open hillside woodland. Lighting: soft overcast daylight.
+
+提示词编号：fc5823e253278fe9
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: open hillside woodland. Lighting: late afternoon sunlight.
+
+提示词编号：99bb9fbc4ddf0979
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: forest edge. Lighting: soft overcast daylight.
+
+提示词编号：6ed35a6c05040a14
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: forest edge. Lighting: late afternoon sunlight.
+
+提示词编号：dcf0bc7c5005c27a
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: mixed age woodland. Lighting: soft overcast daylight.
+
+提示词编号：c04a8ccb7278fea4
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: mixed age woodland. Lighting: late afternoon sunlight.
+
+提示词编号：dd88a1d2d9b578e6
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: valley woodland. Lighting: soft overcast daylight.
+
+提示词编号：c4241c68ca413bdf
+Single real drone survey photograph, camera vertically down over mixed broadleaf woodland after an extinguished wildfire. Irregular connected burn patches contain blackened forest floor, grey ash, charred standing trunks and scorched sparse crowns. Islands of surviving green trees and intact forest edges establish contrast. Realistic tree scale, uneven natural terrain and overcast daylight. No active flames, smoke, farmland, crop stubble, buildings, colored overlays, text or collage. Context: valley woodland. Lighting: late afternoon sunlight.
