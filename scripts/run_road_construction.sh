@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 道路施工检测（1400 张纯正样本）动态多卡 supervisor（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
+# 道路施工检测（1400 张纯正样本）动态多卡 supervisor v2（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
 #
 # 工作方式：
 #   1. 从 gen_road_construction.py --dry-run 解析计划总数、输出目录、模型路径与日志标签；
@@ -10,14 +10,14 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_road_construction.sh --small                  # 试跑：20 张（base 40步）→ data_road_construction_n20/
-#   bash scripts/run_road_construction.sh                          # 全量：1400 张（base 40步）→ data_road_construction/
-#   bash scripts/run_road_construction.sh --variant turbo --small  # Turbo 试跑：20 张 → data_road_construction_turbo_n20/
+#   bash scripts/run_road_construction.sh --small                  # 试跑：20 张（base 40步）→ data_road_construction_v2_n20/
+#   bash scripts/run_road_construction.sh                          # 全量：1400 张（base 40步）→ data_road_construction_v2/
+#   bash scripts/run_road_construction.sh --variant turbo --small  # Turbo 试跑：20 张 → data_road_construction_v2_turbo_n20/
 #   N=3 bash scripts/run_road_construction.sh                      # 用 3 张卡
 #   bash scripts/run_road_construction.sh --seed-salt 2            # 补图换种子
 #
 # 建议在 tmux 里跑，断线不掉：
-#   tmux new -s road_small 'bash scripts/run_road_construction_small.sh; bash'
+#   tmux new -s road_v2_small 'bash scripts/run_road_construction_small.sh; bash'
 #   tmux new -s road_construction 'bash scripts/run_road_construction.sh; bash'
 
 set -u

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""道路施工检测（1400 张纯正样本）无人机文生图（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
+"""道路施工检测（1400 张纯正样本）无人机文生图 v2（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
 
-提示词数据在 prompts/prompt_data_road_construction.py，设计依据《道路施工提示词设计.md》：
-重构自 data_v3 B 类，合计 1400 张纯正样本，高速占 1/4（350 张）、城市道路 / 县城乡镇 / 乡村道路占 3/4（1050 张），
-长条形封闭施工压缩至 15%（210 张），其余 85% 覆盖小块坑槽修补、锥桶局部维修、管线开挖短段、检查井维修与路面板块破除重浇，
-强化施工痕迹色差与作业区外泥土、碎渣、灰尘等真实工地脏乱感。
+提示词数据在 prompts/prompt_data_road_construction.py（v2），设计依据《道路施工提示词设计.md》：
+重构自 data_v3 B 类并结合 v1 试跑回改，合计 1400 张纯正样本，高速占 1/4（350 张）、城市/县城乡镇/乡村道路占 3/4（1050 张），
+长条形封闭施工压缩至 15%（210 张），85% 为偏心贴边小范围作业，按沥青/水泥严格匹配材质，去掉过锐后处理，保持低饱和自然巡检实拍质感。
 
-默认输出 $DATA_ROOT/outputs/data_road_construction/（turbo 为 data_road_construction_turbo/，
---small / --count 时自动追加 _nN），与 data_v3 等既有数据集物理隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
+默认输出 $DATA_ROOT/outputs/data_road_construction_v2/（turbo 为 data_road_construction_v2_turbo/，
+--small / --count 时自动追加 _nN），与 v1 旧试跑及 data_v3 等既有数据集物理隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 模型与采样策略：
   - 默认使用原版 Qwen-Image-2.1（--variant base）：取 $MODEL_BASE（缺省 $DATA_ROOT/models/Qwen-Image-2.1），
@@ -16,7 +15,7 @@
   - 可选加速模型（--variant turbo）：取 $MODEL（缺省 $DATA_ROOT/models/Qwen-Image-2.1-Turbo），
     不传 steps / cfg（保持权重烘焙的 8 步调度与 CFG=1）；
   - 如需开 CFG 必须同时给 --true-cfg-scale>1 与 --negative-prompt（显存与耗时翻倍；报 KV cache 错可加 --no-kv-cache）；
-  - 原生以 1920×1088 渲染（对齐 32），裁去上下各 4 行 + 轻锐化导出 1920×1080 RGB PNG；全程 bf16（含 VAE）。
+  - 原生以 1920×1088 渲染（对齐 32），仅裁去上下各 4 行导出 1920×1080 RGB PNG（不做 UnsharpMask 锐化，避免过锐数码脆感）；全程 bf16（含 VAE）。
 
 **VAE tiling 默认全程关闭**：Qwen VAE 默认分块会在平整沥青/水泥路面上留下等间距接缝。
 因此 OOM 时不再降级 tiling：清缓存原样重试一次，仍 OOM 则记 .fail 并在连续达 --max-oom 次时以退出码 42 换卡。
@@ -239,39 +238,42 @@ def mem_note():
 # ---------------------------------------------------------------- 导出（1920×1088 裁剪为 1920×1080）
 
 def export_native_image(image):
-    """原生 1920×1088 结果仅裁去上下各 4 行，不缩放；裁后做轻量锐化。"""
-    from PIL import ImageFilter
-
+    """原生 1920×1088 结果仅裁去上下各 4 行，不缩放、不加 UnsharpMask（避免原生 1080p 过锐数码白边）。"""
     if image.size != RENDER_SIZE:
         raise ValueError(f"模型返回尺寸 {image.size}，预期 {RENDER_SIZE}")
     image = image.convert("RGB")
     top = (RENDER_SIZE[1] - FINAL_SIZE[1]) // 2
-    image = image.crop((0, top, FINAL_SIZE[0], top + FINAL_SIZE[1]))
-    return image.filter(ImageFilter.UnsharpMask(radius=1.0, percent=60, threshold=3))
+    return image.crop((0, top, FINAL_SIZE[0], top + FINAL_SIZE[1]))
 
 
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """本任务必须与所有既有数据集隔离，base 与 turbo 之间也强制隔离。"""
+    """与所有既有数据集及 v1 旧试跑目录严格隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio",
         "data_fire_lane", "data_trash_overflow",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务只写 data_road_construction* 目录。")
+        sys.exit(f"拒绝写入 {path}：本任务只写 data_road_construction_v2* 目录。")
+    name = path.name
+    if (
+        name == "data_road_construction"
+        or name.startswith("data_road_construction_n")
+        or name.startswith("data_road_construction_turbo")
+        or name.startswith("data_road_construction_v1")
+    ):
+        sys.exit(f"拒绝写入 {path}：这是 v1 旧批次目录，v2 必须写入 data_road_construction_v2* 以免新旧图混写或误跳过。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
-    name = path.name
     if variant == "base" and "turbo" in name:
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_road_construction"
-        or name.startswith("data_road_construction_n")
-        or name.startswith("data_road_construction_v1_n")
+        name == "data_road_construction_v2"
+        or name.startswith("data_road_construction_v2_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_road_construction_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_road_construction_v2_turbo*）。")
 
 
 def main():
@@ -282,7 +284,7 @@ def main():
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_road_construction（turbo 为 data_road_construction_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_road_construction_v2（turbo 为 data_road_construction_v2_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -335,7 +337,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_road_construction_turbo" if is_turbo else "data_road_construction"
+        dir_name = "data_road_construction_v2_turbo" if is_turbo else "data_road_construction_v2"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
