@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""第二批六类场景批量出图，独立于原有 A/B/C 数据集。
+"""第二批五类场景批量出图，独立于原有 A/B/C 数据集（原 facade_damage 已迁至独立链路 gen_facade_damage.py）。
 
 提示词数据在 prompts/second_batch_prompt_data.py。
 默认输出 data_second_batch/，**不写任何元数据**，
 断点续跑只看目标 PNG 是否已存在。
 用法：
     python scripts/gen_second_batch.py --dry-run
-    python scripts/gen_second_batch.py               # 六类各 1400 张，共 8400 张
+    python scripts/gen_second_batch.py               # 五类各 1400 张，共 7000 张
     python scripts/gen_second_batch.py --task pine_wilt
     python scripts/gen_second_batch.py --seed-salt 2
 

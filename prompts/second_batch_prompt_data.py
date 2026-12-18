@@ -7,10 +7,10 @@ import hashlib
 PER_CLASS = 1400
 
 # 键名用于输出子目录；标签名保留中文，场景变量取自对应的“提示词原文.txt”。
+# 注：原 facade_damage 提示词已废弃删除，已迁至独立高多样性链路 prompts/prompt_data_facade_damage.py。
 TASK_NAMES = {
     "pine_wilt": "松材线虫病",
     "forest_fire_trace": "森林着火痕迹",
-    "facade_damage": "楼外立面破损",
     "straw_burn_trace": "秸秆焚烧痕迹",
     "slope_collapse": "边坡塌陷",
     "slope_rockfall": "边坡落石",
@@ -89,44 +89,6 @@ DESIGNS = {
             "Scattered surviving trees stand among charred trunks.",
             "Healthy forest surrounds the burn area and appears through canopy gaps.",
             "Small green islands and intact forest edges provide natural contrast.",
-        ],
-    },
-    "facade_damage": {
-        "template": (
-            "Realistic drone building-inspection photograph, {camera}, looking steeply down along "
-            "an occupied, maintained apartment building. Include part of the roof edge, street and "
-            "planted courtyard below. {facade} Windows remain glazed and intact; balconies are "
-            "orderly with a few everyday plants. Exactly one localized area of exterior finish is "
-            "damaged: {damage} The damaged area is {position} and is {size}. Most of the facade is clean and intact. Realistic architecture, "
-            "construction scale and natural perspective. {light}. No abandoned building, broken "
-            "windows, demolition, text or watermark."
-        ),
-        "camera": [
-            "from above the roofline", "from an oblique downward angle beside the upper floors",
-            "from a medium drone distance with the wall and courtyard visible",
-            "from a high oblique angle showing the facade down to the street",
-        ],
-        "facade": [
-            "The exterior is white plaster.", "The exterior is beige painted render.",
-            "The exterior is light-grey plaster.", "The exterior is cream-colored render.",
-            "The exterior is pale pink painted plaster.", "The exterior combines brick and light render.",
-        ],
-        "damage": [
-            "an irregular patch of plaster has detached, exposing rough concrete and fine cracks.",
-            "a small patch of render has peeled away, revealing the rough substrate beneath.",
-            "a localized shallow spall exposes aggregate in the concrete surface.",
-            "one uneven area of exterior coating is cracked and partially missing.",
-            "a narrow vertical patch of plaster has detached with several fine surrounding cracks.",
-            "a small irregular section of facade finish is missing, with chipped edges and exposed masonry.",
-            "a compact patch of damaged render exposes rough concrete; nearby walls remain intact.",
-        ],
-        "position": [
-            "near a building corner", "between two rows of windows", "below a balcony slab",
-            "beside a vertical column", "near the boundary between two facade sections",
-        ],
-        "size": [
-            "small compared with one window", "about the size of one window",
-            "wider than a single window but limited to one wall section", "a narrow vertical strip spanning part of one floor",
         ],
     },
     "straw_burn_trace": {
