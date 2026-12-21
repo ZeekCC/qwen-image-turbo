@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 垃圾桶满溢检测 v5（1400 张纯正样本）动态多卡 supervisor（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
+# 垃圾桶满溢检测 v6（1400 张纯正样本）动态多卡 supervisor（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
 #
 # 工作方式：
 #   1. 从 gen_trash_overflow.py --dry-run 解析计划总数、输出目录、模型路径与日志标签；
@@ -10,16 +10,16 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_trash_overflow.sh --small              # 试跑：20 张（base 40步）→ data_trash_overflow_v5_n20/
-#   bash scripts/run_trash_overflow.sh                      # 全量：1400 张（base 40步）→ data_trash_overflow_v5/
-#   bash scripts/run_trash_overflow.sh --variant turbo --small  # Turbo 加速试跑 → data_trash_overflow_v5_turbo_n20/
+#   bash scripts/run_trash_overflow.sh --small              # 试跑：20 张（base 40步）→ data_trash_overflow_v6_n20/
+#   bash scripts/run_trash_overflow.sh                      # 全量：1400 张（base 40步）→ data_trash_overflow_v6/
+#   bash scripts/run_trash_overflow.sh --variant turbo --small  # Turbo 加速试跑 → data_trash_overflow_v6_turbo_n20/
 #   N=3 bash scripts/run_trash_overflow.sh                  # 用 3 张卡
 #   bash scripts/run_trash_overflow.sh --seed-salt 2        # 补图换种子
 #   MODEL_BASE=/data_1/.../models/Qwen-Image-2.1 bash scripts/run_trash_overflow.sh --small
 #
 # 建议在 tmux 里跑，断线不掉：
-#   tmux new -s trash_v5_small 'bash scripts/run_trash_overflow_small.sh; bash'
-#   tmux new -s trash_v5 'bash scripts/run_trash_overflow.sh; bash'
+#   tmux new -s trash_v6_small 'bash scripts/run_trash_overflow_small.sh; bash'
+#   tmux new -s trash_v6 'bash scripts/run_trash_overflow.sh; bash'
 
 set -u
 

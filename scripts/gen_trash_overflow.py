@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""垃圾桶满溢检测（1400 张纯正样本）无人机文生图 v5（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
+"""垃圾桶满溢检测（1400 张纯正样本）无人机文生图 v6（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
 
-提示词数据在 prompts/prompt_data_trash_overflow.py（v5），设计依据《垃圾桶满溢提示词设计.md》：
+提示词数据在 prompts/prompt_data_trash_overflow.py（v6），设计依据《垃圾桶满溢提示词设计.md》：
 合计 1400 张纯正样本，覆盖 8 大平坦连续地貌城乡环境群（S1 老城区街道 / S2 老旧小区城中村 /
 S3 现代高层社区 / S4 农贸批发夜市 / S5 商业广场步行街 / S6 公园滨河平坦绿道 /
 S7 城乡结合部乡村集市 / S8 工业园区物流站场工地）、3 类桶型（单桶/双桶/多桶分类点）、
 4 级外溢与地面散落复杂度、6 大桶内垃圾配色、5 类光影天气与 2 类高空强俯视视角（76°~87°）。
-默认输出 $DATA_ROOT/outputs/data_trash_overflow_v5/（turbo 为 data_trash_overflow_v5_turbo/，
---small / --count 时自动追加 _nN），与 v1/v2/v3/v4 旧批次严格隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
+默认输出 $DATA_ROOT/outputs/data_trash_overflow_v6/（turbo 为 data_trash_overflow_v6_turbo/，
+--small / --count 时自动追加 _nN），与 v1/v2/v3/v4/v5 旧批次严格隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 模型与采样策略（默认原版 Qwen-Image-2.1 base，支持 --variant turbo 加速试跑）：
   - base 默认权重取 $MODEL_BASE（缺省 $DATA_ROOT/models/Qwen-Image-2.1），显式传 num_inference_steps（默认 40 步、不开 CFG）；
@@ -21,8 +21,8 @@ S7 城乡结合部乡村集市 / S8 工业园区物流站场工地）、3 类桶
 
 用法：
     python scripts/gen_trash_overflow.py --dry-run          # 看计划、多维配比统计与 8 类场景示例（不加载模型）
-    python scripts/gen_trash_overflow.py --small            # 试跑：20 张（全覆盖全部维度）→ data_trash_overflow_v5_n20/
-    python scripts/gen_trash_overflow.py                    # 全量：1400 张 → data_trash_overflow_v5/
+    python scripts/gen_trash_overflow.py --small            # 试跑：20 张（全覆盖全部维度）→ data_trash_overflow_v6_n20/
+    python scripts/gen_trash_overflow.py                    # 全量：1400 张 → data_trash_overflow_v6/
     python scripts/gen_trash_overflow.py --seed-salt 2      # 质检淘汰后换种子补图
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
@@ -249,14 +249,14 @@ def export_native_image(image):
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """本任务 v5 必须与所有既有数据集及 v1/v2/v3/v4 旧批次严格隔离，base 与 turbo 之间也强制隔离。"""
+    """本任务 v6 必须与所有既有数据集及 v1~v5 旧批次严格隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio", "data_fire_lane",
         "data_road_construction", "data_facade_damage",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务只写 data_trash_overflow_v5* 目录。")
+        sys.exit(f"拒绝写入 {path}：本任务只写 data_trash_overflow_v6* 目录。")
     name = path.name
     if (
         name == "data_trash_overflow"
@@ -266,17 +266,18 @@ def guard_out_dir(path, variant):
         or name.startswith("data_trash_overflow_v2")
         or name.startswith("data_trash_overflow_v3")
         or name.startswith("data_trash_overflow_v4")
+        or name.startswith("data_trash_overflow_v5")
     ):
-        sys.exit(f"拒绝写入 {path}：这是 v1/v2/v3/v4 旧批次目录，v5 必须写入 data_trash_overflow_v5* 以免新旧图混写或误跳过。")
+        sys.exit(f"拒绝写入 {path}：这是 v1~v5 旧批次目录，v6 必须写入 data_trash_overflow_v6* 以免新旧图混写或误跳过。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
     if variant == "base" and "turbo" in name:
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_trash_overflow_v5"
-        or name.startswith("data_trash_overflow_v5_n")
+        name == "data_trash_overflow_v6"
+        or name.startswith("data_trash_overflow_v6_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_trash_overflow_v5_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_trash_overflow_v6_turbo*）。")
 
 
 def main():
@@ -287,7 +288,7 @@ def main():
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_trash_overflow_v5（turbo 为 data_trash_overflow_v5_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_trash_overflow_v6（turbo 为 data_trash_overflow_v6_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -340,7 +341,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_trash_overflow_v5_turbo" if is_turbo else "data_trash_overflow_v5"
+        dir_name = "data_trash_overflow_v6_turbo" if is_turbo else "data_trash_overflow_v6"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
