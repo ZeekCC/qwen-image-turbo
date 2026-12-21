@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 垃圾桶满溢检测（1400 张纯正样本）动态多卡 supervisor（仅使用 Qwen-Image-2.1 原版 base，40 步）。
+# 垃圾桶满溢检测 v4（1400 张纯正样本）动态多卡 supervisor（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
 #
 # 工作方式：
-#   1. 从 gen_trash_overflow.py --dry-run 解析计划总数、输出目录、原版模型路径（$MODEL_BASE）与日志标签；
+#   1. 从 gen_trash_overflow.py --dry-run 解析计划总数、输出目录、模型路径与日志标签；
 #   2. 从候选卡（0,1,2,3,5,7；卡 4、6 禁用）里挑 N 张当前最空的卡（默认 2），
 #      每卡启动一个 --dynamic worker（队列认领：.png 跳过、.lck 原子认领、.fail 标记失败）；
 #   3. 轮询收割：worker 异常退出（含连续 OOM 退出码 42）→ 立刻挑一张当前最空的卡补上；
@@ -10,15 +10,16 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_trash_overflow.sh --small              # 试跑：15 张（base 40步）→ data_trash_overflow_n15/
-#   bash scripts/run_trash_overflow.sh                      # 全量：1400 张（base 40步）→ data_trash_overflow/
+#   bash scripts/run_trash_overflow.sh --small              # 试跑：20 张（base 40步）→ data_trash_overflow_v4_n20/
+#   bash scripts/run_trash_overflow.sh                      # 全量：1400 张（base 40步）→ data_trash_overflow_v4/
+#   bash scripts/run_trash_overflow.sh --variant turbo --small  # Turbo 加速试跑 → data_trash_overflow_v4_turbo_n20/
 #   N=3 bash scripts/run_trash_overflow.sh                  # 用 3 张卡
 #   bash scripts/run_trash_overflow.sh --seed-salt 2        # 补图换种子
 #   MODEL_BASE=/data_1/.../models/Qwen-Image-2.1 bash scripts/run_trash_overflow.sh --small
 #
 # 建议在 tmux 里跑，断线不掉：
-#   tmux new -s trash_small 'bash scripts/run_trash_overflow.sh --small; bash'
-#   tmux new -s trash_overflow 'bash scripts/run_trash_overflow.sh; bash'
+#   tmux new -s trash_v4_small 'bash scripts/run_trash_overflow_small.sh; bash'
+#   tmux new -s trash_v4 'bash scripts/run_trash_overflow.sh; bash'
 
 set -u
 
@@ -95,7 +96,9 @@ if [ ! -f "$MODEL/model_index.json" ]; then
     echo "base 权重默认在 \$DATA_ROOT/models/Qwen-Image-2.1，可用 MODEL_BASE=... 或 --model 指定"
     exit 1
 fi
-echo "== 模型变体 ${VARIANT:-base}（Qwen-Image-2.1 原版）｜steps ${STEPS:-40}｜true_cfg ${TRUE_CFG:-1.0}｜模型 $MODEL =="
+VARIANT_DESC="Qwen-Image-2.1 原版"
+[ "${VARIANT:-base}" = "turbo" ] && VARIANT_DESC="Qwen-Image-2.1-Turbo 加速版"
+echo "== 模型变体 ${VARIANT:-base}（${VARIANT_DESC}）｜steps ${STEPS:-40}｜true_cfg ${TRUE_CFG:-1.0}｜模型 $MODEL =="
 echo "== 计划 $EXPECTED 张 → $OUT_DIR（目标 $N 张卡，候选卡 $ELIGIBLE_CARDS，挑卡阈值 ${SKIP_IF_USED_MB}MB）=="
 
 # 按计划里的顺序编号逐个核对 PNG，目录里的无关图片不会让未完成的计划看起来已完成。

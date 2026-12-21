@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""垃圾桶满溢检测（1400 张纯正样本）无人机文生图（Qwen-Image-2.1 原版 base，diffusers + torch_npu）
+"""垃圾桶满溢检测（1400 张纯正样本）无人机文生图 v4（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
 
-提示词数据在 prompts/prompt_data_trash_overflow.py，设计依据《垃圾桶满溢提示词设计.md》：
-合计 1400 张纯正样本，覆盖五大城市场景群（S1 沿街商住主干道 / S2 滨河广场十字路口 /
-S3 商业街餐饮农贸 / S4 老旧小区通道 / S5 公园学校公交站边缘）、3 类桶型（单桶/双桶/多桶分类点）
-与 3 级满溢程度（桶口冒尖/成袋倚靠/重度外溢成片）。
-默认输出 $DATA_ROOT/outputs/data_trash_overflow/（--small 写入 data_trash_overflow_n15/），
-**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
+提示词数据在 prompts/prompt_data_trash_overflow.py（v4），设计依据《垃圾桶满溢提示词设计.md》：
+合计 1400 张纯正样本，覆盖 8 大差异化城乡环境群（S1 老城区街道 / S2 老旧小区城中村 /
+S3 现代高层社区 / S4 农贸批发夜市 / S5 商业广场步行街 / S6 公园滨河景区 /
+S7 城乡结合部乡村集市 / S8 工业园区物流站场工地）、3 类桶型（单桶/双桶/多桶分类点）、
+4 级外溢与地面散落复杂度、6 大桶内垃圾配色、5 类光影天气与 2 类高空强俯视视角。
+默认输出 $DATA_ROOT/outputs/data_trash_overflow_v4/（turbo 为 data_trash_overflow_v4_turbo/，
+--small / --count 时自动追加 _nN），与 v1/v2/v3 旧批次严格隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
-模型与采样策略（仅使用原版 Qwen-Image-2.1 base，不使用 turbo）：
-  - 默认权重取 $MODEL_BASE（缺省 $DATA_ROOT/models/Qwen-Image-2.1），绝不回退到 turbo 权重；
-  - 原版权重没有烘焙 sample_sigmas，必须显式传 num_inference_steps（默认 40 步、不开 CFG）；
+模型与采样策略（默认原版 Qwen-Image-2.1 base，支持 --variant turbo 加速试跑）：
+  - base 默认权重取 $MODEL_BASE（缺省 $DATA_ROOT/models/Qwen-Image-2.1），显式传 num_inference_steps（默认 40 步、不开 CFG）；
+  - turbo 可选权重取 $MODEL（缺省 $DATA_ROOT/models/Qwen-Image-2.1-Turbo），沿用权重烘焙 8 步调度、CFG=1；
   - 如需开 CFG 必须同时给 --true-cfg-scale>1 与 --negative-prompt（显存与耗时翻倍；报 KV cache 错可加 --no-kv-cache）；
   - 分辨率原生以 1920×1088 渲染（对齐 32），裁去上下各 4 行 + 轻锐化导出 1920×1080 RGB PNG；全程 bf16（含 VAE）。
 
@@ -19,13 +20,13 @@ S3 商业街餐饮农贸 / S4 老旧小区通道 / S5 公园学校公交站边�
 因此 OOM 时不再降级 tiling：清缓存原样重试一次，仍 OOM 则记 .fail 并在连续达 --max-oom 次时以退出码 42 换卡。
 
 用法：
-    python scripts/gen_trash_overflow.py --dry-run          # 看计划、多维配比统计与 5 类场景示例（不加载模型）
-    python scripts/gen_trash_overflow.py --small            # 试跑：15 张（全覆盖全部维度）→ data_trash_overflow_n15/
-    python scripts/gen_trash_overflow.py                    # 全量：1400 张 → data_trash_overflow/
+    python scripts/gen_trash_overflow.py --dry-run          # 看计划、多维配比统计与 8 类场景示例（不加载模型）
+    python scripts/gen_trash_overflow.py --small            # 试跑：20 张（全覆盖全部维度）→ data_trash_overflow_v4_n20/
+    python scripts/gen_trash_overflow.py                    # 全量：1400 张 → data_trash_overflow_v4/
     python scripts/gen_trash_overflow.py --seed-salt 2      # 质检淘汰后换种子补图
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
-    bash scripts/run_trash_overflow.sh --small
+    bash scripts/run_trash_overflow_small.sh
     bash scripts/run_trash_overflow.sh
 """
 
@@ -55,7 +56,7 @@ def _seed_of(*parts):
 
 
 def counts_for(small, count):
-    """每类张数：--small 固定 15；--count 统一覆盖；默认 1400。"""
+    """每类张数：--small 固定 PD.SMALL_COUNT（20）；--count 统一覆盖；默认 1400。"""
     if small:
         return {task: PD.SMALL_COUNT for task in PD.TASKS}
     if count:
@@ -92,7 +93,7 @@ def _fmt_dist(items, key, order, labels):
 
 
 def report(plan):
-    """打印张数、唯一提示词数以及场景 / 桶型 / 满溢等级 / 视角 / 光影配比统计。"""
+    """打印张数、唯一提示词数以及场景 / 桶型 / 散落复杂度 / 垃圾配色 / 视角 / 光影配比统计。"""
     for tname in PD.TASKS:
         items = [p for p in plan if p["task"] == tname]
         if not items:
@@ -102,11 +103,10 @@ def report(plan):
               f"唯一提示词 {len({p['prompt'] for p in items})} 条")
         print("   场景群：" + _fmt_dist(items, "scene_group", PD.SCENE_GROUPS, PD.SCENE_LABELS))
         print("   桶型分布：" + _fmt_dist(items, "bin_group", PD.BIN_GROUPS, PD.BIN_LABELS))
-        print("   满溢程度：" + _fmt_dist(items, "overflow_level", PD.OVERFLOW_LEVELS, PD.OVERFLOW_LABELS))
+        print("   散落复杂度：" + _fmt_dist(items, "overflow_level", PD.SPILL_LEVELS, PD.SPILL_LABELS))
+        print("   垃圾配色：" + _fmt_dist(items, "trash_palette", PD.TRASH_PALETTES, PD.PALETTE_LABELS))
         print("   视角分布：" + _fmt_dist(items, "view_type", ("steep_oblique", "near_vertical"), PD.VIEW_LABELS))
-        print("   光影分布：" + _fmt_dist(
-            items, "light_type", ("overcast", "sunny_shadow", "sunny_bright", "evening_damp"), PD.LIGHT_LABELS,
-        ))
+        print("   光影天气：" + _fmt_dist(items, "light_type", PD.LIGHT_GROUPS, PD.LIGHT_LABELS))
 
 
 # ---------------------------------------------------------------- 模型
@@ -248,16 +248,34 @@ def export_native_image(image):
 
 # ---------------------------------------------------------------- 主流程
 
-def guard_out_dir(path):
-    """本任务必须与所有既有数据集隔离。"""
+def guard_out_dir(path, variant):
+    """本任务 v4 必须与所有既有数据集及 v1/v2/v3 旧批次严格隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio", "data_fire_lane",
+        "data_road_construction", "data_facade_damage",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务只写 data_trash_overflow* 目录。")
+        sys.exit(f"拒绝写入 {path}：本任务只写 data_trash_overflow_v4* 目录。")
+    name = path.name
+    if (
+        name == "data_trash_overflow"
+        or name.startswith("data_trash_overflow_n")
+        or name.startswith("data_trash_overflow_turbo")
+        or name.startswith("data_trash_overflow_v1")
+        or name.startswith("data_trash_overflow_v2")
+        or name.startswith("data_trash_overflow_v3")
+    ):
+        sys.exit(f"拒绝写入 {path}：这是 v1/v2/v3 旧批次目录，v4 必须写入 data_trash_overflow_v4* 以免新旧图混写或误跳过。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
+    if variant == "base" and "turbo" in name:
+        sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
+    if variant == "turbo" and (
+        name == "data_trash_overflow_v4"
+        or name.startswith("data_trash_overflow_v4_n")
+    ):
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_trash_overflow_v4_turbo*）。")
 
 
 def main():
@@ -268,7 +286,7 @@ def main():
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_trash_overflow（turbo 为 data_trash_overflow_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_trash_overflow_v4（turbo 为 data_trash_overflow_v4_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -280,7 +298,7 @@ def main():
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--task", choices=PD.TASKS)
     ap.add_argument("--small", action="store_true",
-                    help=f"小批量试跑：{PD.SMALL_COUNT} 张（全覆盖 S1~S5、桶型、满溢等级与光影），输出到独立目录")
+                    help=f"小批量试跑：{PD.SMALL_COUNT} 张（全覆盖 S1~S8、桶型、散落复杂度、垃圾配色、视角与光影），输出到独立目录")
     ap.add_argument("--count", type=int, default=0, help="覆盖张数（默认 1400）")
     ap.add_argument("--limit", type=int, default=0, help="只跑计划里的前 N 张（调试用）")
     ap.add_argument("--num-shards", type=int, default=1)
@@ -321,12 +339,12 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_trash_overflow_turbo" if is_turbo else "data_trash_overflow"
+        dir_name = "data_trash_overflow_v4_turbo" if is_turbo else "data_trash_overflow_v4"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
             out_root = out_root.with_name(f"{dir_name}_n{counts[PD.TASKS[0]]}")
-    guard_out_dir(out_root)
+    guard_out_dir(out_root, args.variant)
 
     if args.dry_run:
         report(plan)
@@ -336,7 +354,8 @@ def main():
                 print(
                     f"\n示例（{sample['id']}｜{PD.SCENE_LABELS[sg]}｜"
                     f"{PD.BIN_LABELS[sample['bin_group']]}｜"
-                    f"{PD.OVERFLOW_LABELS[sample['overflow_level']]}｜"
+                    f"{PD.SPILL_LABELS[sample['overflow_level']]}｜"
+                    f"{PD.PALETTE_LABELS[sample['trash_palette']]}｜"
                     f"{PD.LIGHT_LABELS[sample['light_type']]}）："
                 )
                 print(sample["prompt"])
