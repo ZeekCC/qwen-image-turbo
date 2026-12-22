@@ -7,13 +7,12 @@ import hashlib
 PER_CLASS = 1400
 
 # 键名用于输出子目录；标签名保留中文，场景变量取自对应的“提示词原文.txt”。
-# 注：原 facade_damage 提示词已废弃删除，已迁至独立高多样性链路 prompts/prompt_data_facade_damage.py。
+# 注：原 facade_damage 已迁至 prompts/prompt_data_facade_damage.py；
+# 原 slope_collapse / slope_rockfall 已迁至独立高多样性链路 prompts/prompt_data_slope_hazard.py。
 TASK_NAMES = {
     "pine_wilt": "松材线虫病",
     "forest_fire_trace": "森林着火痕迹",
     "straw_burn_trace": "秸秆焚烧痕迹",
-    "slope_collapse": "边坡塌陷",
-    "slope_rockfall": "边坡落石",
 }
 TASKS = list(TASK_NAMES)
 
@@ -129,66 +128,6 @@ DESIGNS = {
             "A faint translucent grey-blue smoke wisp drifts from one burn edge.",
             "A few thin smoke wisps drift together above the field.",
             "Very light residual haze is visible over part of the scorched area.",
-        ],
-    },
-    "slope_collapse": {
-        "template": (
-            "Realistic vertical aerial drone road-inspection photograph, {camera}. A winding "
-            "mountain road runs below {slope}. A recent shallow landslide has detached soil and "
-            "rooted turf from the hillside above the road. {scar} Loose earth, clods and displaced "
-            "grass reach {road_effect}. The road remains structurally intact. Coherent natural "
-            "terrain, realistic scale and perspective. {light}. No rockfall boulders, collapsed "
-            "roadbed, labels or collage."
-        ),
-        "camera": ["about 70 meters", "about 90 meters", "about 120 meters", "a high oblique angle from across the valley"],
-        "slope": [
-            "a steep vegetated soil slope", "a grassy earthen hillside", "a wooded hillside with exposed soil",
-            "a terraced slope with shrubs", "a reddish-brown soil bank", "a broad slope covered with rooted turf",
-        ],
-        "scar": [
-            "A fresh exposed-earth scar connects to an irregular tongue of debris.",
-            "A shallow crescent-shaped scar feeds a narrow trail of loose soil downhill.",
-            "An irregular head scarp and torn turf lead into a small debris fan.",
-            "A fresh brown scar with exposed roots opens above a short debris tongue.",
-            "Detached soil and grass form a ragged channel down the slope.",
-            "A compact slide scar fans into scattered soil clods and uprooted turf.",
-        ],
-        "road_effect": [
-            "the road shoulder and the edge of one lane", "part of the shoulder and a small strip of one lane",
-            "the outer road shoulder, with a little soil on the pavement edge",
-            "the shoulder and a limited portion of the outer lane",
-            "the roadside drainage edge and a small area of pavement",
-        ],
-    },
-    "slope_rockfall": {
-        "template": (
-            "Realistic vertical aerial drone road-inspection photograph, {camera}. A mountain road "
-            "curves below {slope}. A recent small rockfall begins beneath {outcrop}. {debris} "
-            "Angular stones are naturally scattered across {road_effect}; their scale is small "
-            "relative to the road width. Coherent terrain, realistic perspective and natural "
-            "daylight. {light}. No landslide soil tongue, road subsidence, labels or collage."
-        ),
-        "camera": ["about 70 meters", "about 90 meters", "about 120 meters", "a high oblique angle with the road and slope visible"],
-        "slope": [
-            "a grey limestone hillside", "a brown sandstone slope", "a granite hillside",
-            "a weathered layered-rock slope", "a steep sparsely vegetated rocky hillside",
-            "a wooded mountain slope with exposed rock bands",
-        ],
-        "outcrop": [
-            "a fractured rock outcrop", "a broken ledge above the road", "a crumbling rock face",
-            "a narrow exposed rock band", "a weathered cliff section", "a small fractured outcrop among shrubs",
-        ],
-        "debris": [
-            "Angular stones form a compact fan below the source.",
-            "A short trail of scattered stones descends from the slope.",
-            "Several small clusters of rocks lie below the fractured source.",
-            "A narrow debris trail widens into scattered angular stones.",
-            "Small rocks are dispersed irregularly across the lower slope.",
-            "A modest cluster of fresh angular stones rests at the foot of the outcrop.",
-        ],
-        "road_effect": [
-            "the shoulder and the edge of one lane", "a small part of the road shoulder",
-            "the outer shoulder and a limited strip of pavement", "the shoulder beside the outer lane",
         ],
     },
 }

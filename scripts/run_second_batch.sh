@@ -79,12 +79,9 @@ OUT_DIR=$(printf '%s\n' "$INFO" | grep '^OUT_DIR=' | cut -d= -f2-)
 EXPECTED_PINE_WILT=$(printf '%s\n' "$INFO" | grep '^EXPECTED_pine_wilt=' | cut -d= -f2)
 EXPECTED_FOREST_FIRE_TRACE=$(printf '%s\n' "$INFO" | grep '^EXPECTED_forest_fire_trace=' | cut -d= -f2)
 EXPECTED_STRAW_BURN_TRACE=$(printf '%s\n' "$INFO" | grep '^EXPECTED_straw_burn_trace=' | cut -d= -f2)
-EXPECTED_SLOPE_COLLAPSE=$(printf '%s\n' "$INFO" | grep '^EXPECTED_slope_collapse=' | cut -d= -f2)
-EXPECTED_SLOPE_ROCKFALL=$(printf '%s\n' "$INFO" | grep '^EXPECTED_slope_rockfall=' | cut -d= -f2)
 if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ -z "$EXPECTED_PINE_WILT" ] || \
    [ -z "$EXPECTED_FOREST_FIRE_TRACE" ] || \
-   [ -z "$EXPECTED_STRAW_BURN_TRACE" ] || [ -z "$EXPECTED_SLOPE_COLLAPSE" ] || \
-   [ -z "$EXPECTED_SLOPE_ROCKFALL" ]; then
+   [ -z "$EXPECTED_STRAW_BURN_TRACE" ]; then
     echo "解析计划失败（缺少总数、输出目录或类别数量）"; exit 1
 fi
 echo "== 计划 $EXPECTED 张 → $OUT_DIR（目标 $N 张卡，挑卡阈值 ${SKIP_IF_USED_MB}MB）=="
@@ -93,13 +90,11 @@ echo "== 计划 $EXPECTED 张 → $OUT_DIR（目标 $N 张卡，挑卡阈值 ${S
 # incomplete plan look complete, including when --task or --limit is used.
 done_count() {
     local total=0 t expected id padded
-    for t in pine_wilt forest_fire_trace straw_burn_trace slope_collapse slope_rockfall; do
+    for t in pine_wilt forest_fire_trace straw_burn_trace; do
         case "$t" in
             pine_wilt) expected="$EXPECTED_PINE_WILT" ;;
             forest_fire_trace) expected="$EXPECTED_FOREST_FIRE_TRACE" ;;
             straw_burn_trace) expected="$EXPECTED_STRAW_BURN_TRACE" ;;
-            slope_collapse) expected="$EXPECTED_SLOPE_COLLAPSE" ;;
-            slope_rockfall) expected="$EXPECTED_SLOPE_ROCKFALL" ;;
         esac
         for ((id=1; id<=expected; id++)); do
             printf -v padded '%04d' "$id"
