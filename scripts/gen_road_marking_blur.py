@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""交通标志标线模糊检测（800 张纯正样本）无人机文生图 v1（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
+"""交通标志标线模糊检测（800 张纯正样本）无人机文生图 v2（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
 
-提示词数据在 prompts/prompt_data_road_marking_blur.py（v1），设计依据《交通标志标线模糊提示词设计.md》：
+提示词数据在 prompts/prompt_data_road_marking_blur.py（v2），设计依据《交通标志标线模糊提示词设计.md》：
 合计 800 张纯正样本，覆盖 6 大道路与管控场景（S1 城市主次干道 / S2 城市十字与T字路口 /
 S3 高速、快速路与匝道 / S4 国省道与县乡公路 / S5 交通管控区域 / S6 园区、支路与停车场通道）、
-6 类交通标线与路面标志（M1 导向箭头与车道线 / M2 人行横道斑马线与停止线 / M3 双黄线与车道虚实线 /
-M4 导流线、黄色网格禁停区与减速标线 / M5 路面文字与图形标志 / M6 泊位线、机非分界与管控综合标线）、
-4 类真实磨损机理（轮迹磨穿 / 整体风化褪色 / 漆皮剥落掉渣 / 路面修补裂缝与泥灰遮损）、
-3 类无人机满幅俯拍视角（陡斜 58°~65° / 高空强俯 72°~77° / 近垂直 83°~87°）与 5 类真实光影天气。
-默认输出 $DATA_ROOT/outputs/data_road_marking_blur_v1/（turbo 为 data_road_marking_blur_v1_turbo/，
---small / --count 时自动追加 _nN），与所有既有数据集严格隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
+6 类极简规整交通标线与路面标志（M1 标准单向导向箭头与车道线 / M2 人行横道斑马线与停止线 /
+M3 双黄线与车道虚实线 / M4 导流线、黄色网格禁停区与减速标线 / M5 路面文字与图形标志 /
+M6 泊位线、机非分界与管控通道线）、4 类克制真实磨损机理（轮迹磨薄断档 / 整体风化褪色发灰 /
+细直轮廓内微缺漆 / 细裂纹或平整补丁截断）、2 类高陡/正垂直短截段俯拍视角（72°~78° / 84°~88°）与 5 类光影天气。
+默认输出 $DATA_ROOT/outputs/data_road_marking_blur_v2/（turbo 为 data_road_marking_blur_v2_turbo/，
+--small / --count 时自动追加 _nN），与 v1 旧批次及所有既有数据集严格隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 模型与采样策略（默认原版 Qwen-Image-2.1 base，支持 --variant turbo 加速试跑）：
   - base 默认权重取 $MODEL_BASE（缺省 $DATA_ROOT/models/Qwen-Image-2.1），显式传 num_inference_steps（默认 40 步、不开 CFG）；
@@ -23,8 +23,8 @@ M4 导流线、黄色网格禁停区与减速标线 / M5 路面文字与图形�
 
 用法：
     python scripts/gen_road_marking_blur.py --dry-run          # 看计划、多维配比统计与 6 类场景示例（不加载模型）
-    python scripts/gen_road_marking_blur.py --small            # 试跑：20 张（全覆盖全部维度）→ data_road_marking_blur_v1_n20/
-    python scripts/gen_road_marking_blur.py                    # 全量：800 张 → data_road_marking_blur_v1/
+    python scripts/gen_road_marking_blur.py --small            # 试跑：20 张（全覆盖全部维度）→ data_road_marking_blur_v2_n20/
+    python scripts/gen_road_marking_blur.py                    # 全量：800 张 → data_road_marking_blur_v2/
     python scripts/gen_road_marking_blur.py --seed-salt 2      # 质检淘汰后换种子补图
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
@@ -249,7 +249,7 @@ def export_native_image(image):
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """本任务 v1 与所有既有数据集严格隔离，base 与 turbo 之间也强制隔离。"""
+    """本任务 v2 与 v1 旧批次及所有既有数据集严格隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio", "data_fire_lane",
@@ -257,17 +257,24 @@ def guard_out_dir(path, variant):
         "data_facade_damage", "data_slope_hazard",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务只写 data_road_marking_blur_v1* 目录。")
+        sys.exit(f"拒绝写入 {path}：本任务只写 data_road_marking_blur_v2* 目录。")
+    name = path.name
+    if (
+        name == "data_road_marking_blur"
+        or name.startswith("data_road_marking_blur_n")
+        or name.startswith("data_road_marking_blur_turbo")
+        or name.startswith("data_road_marking_blur_v1")
+    ):
+        sys.exit(f"拒绝写入 {path}：这是 v1 旧批次目录，v2 必须写入 data_road_marking_blur_v2* 以免新旧图混写或误跳过。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
-    name = path.name
     if variant == "base" and "turbo" in name:
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_road_marking_blur_v1"
-        or name.startswith("data_road_marking_blur_v1_n")
+        name == "data_road_marking_blur_v2"
+        or name.startswith("data_road_marking_blur_v2_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_road_marking_blur_v1_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_road_marking_blur_v2_turbo*）。")
 
 
 def main():
@@ -278,7 +285,7 @@ def main():
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_road_marking_blur_v1（turbo 为 data_road_marking_blur_v1_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_road_marking_blur_v2（turbo 为 data_road_marking_blur_v2_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -290,7 +297,7 @@ def main():
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--task", choices=PD.TASKS)
     ap.add_argument("--small", action="store_true",
-                    help=f"小批量试跑：{PD.SMALL_COUNT} 张（全覆盖 6 场景、6 标线、4 磨损、3 视角、5 光影与双材质），输出到独立目录")
+                    help=f"小批量试跑：{PD.SMALL_COUNT} 张（全覆盖 6 场景、6 标线、4 磨损、2 视角、5 光影与双材质），输出到独立目录")
     ap.add_argument("--count", type=int, default=0, help="覆盖张数（默认 800）")
     ap.add_argument("--limit", type=int, default=0, help="只跑计划里的前 N 张（调试用）")
     ap.add_argument("--num-shards", type=int, default=1)
@@ -331,7 +338,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_road_marking_blur_v1_turbo" if is_turbo else "data_road_marking_blur_v1"
+        dir_name = "data_road_marking_blur_v2_turbo" if is_turbo else "data_road_marking_blur_v2"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
