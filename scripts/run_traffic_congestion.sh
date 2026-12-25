@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 交通拥堵检测（800 张纯正样本）动态多卡 supervisor（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
+# 交通拥堵检测 v2（800 张纯正样本）动态多卡 supervisor（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
 #
 # 工作方式：
 #   1. 从 gen_traffic_congestion.py --dry-run 解析计划总数、输出目录、模型路径与日志标签；
@@ -10,16 +10,16 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_traffic_congestion.sh --small                  # 试跑：20 张（base 40步）→ data_traffic_congestion_n20/
-#   bash scripts/run_traffic_congestion.sh                          # 全量：800 张（base 40步）→ data_traffic_congestion/
-#   bash scripts/run_traffic_congestion.sh --variant turbo --small  # Turbo 加速试跑 → data_traffic_congestion_turbo_n20/
+#   bash scripts/run_traffic_congestion.sh --small                  # 试跑：20 张（base 40步）→ data_traffic_congestion_v2_n20/
+#   bash scripts/run_traffic_congestion.sh                          # 全量：800 张（base 40步）→ data_traffic_congestion_v2/
+#   bash scripts/run_traffic_congestion.sh --variant turbo --small  # Turbo 加速试跑 → data_traffic_congestion_v2_turbo_n20/
 #   N=3 bash scripts/run_traffic_congestion.sh                      # 用 3 张卡
 #   bash scripts/run_traffic_congestion.sh --seed-salt 2            # 补图换种子
 #   MODEL_BASE=/data_1/.../models/Qwen-Image-2.1 bash scripts/run_traffic_congestion.sh --small
 #
 # 建议在 tmux 里跑，断线不掉：
-#   tmux new -s congestion_small 'bash scripts/run_traffic_congestion_small.sh; bash'
-#   tmux new -s congestion 'N=3 bash scripts/run_traffic_congestion.sh; bash'
+#   tmux new -s congestion_v2_small 'bash scripts/run_traffic_congestion_small.sh; bash'
+#   tmux new -s congestion_v2 'N=3 bash scripts/run_traffic_congestion.sh; bash'
 
 set -u
 
