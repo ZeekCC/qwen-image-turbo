@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""交通拥堵检测（800 张纯正样本）高空无人机俯拍文生图 v2（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
+"""交通拥堵检测（800 张纯正样本）高空无人机俯拍文生图（Qwen-Image-2.1 原版 base / Turbo，diffusers + torch_npu）
 
-提示词数据在 prompts/prompt_data_traffic_congestion.py（v2），设计依据《交通拥堵提示词设计.md》：
+提示词数据在 prompts/prompt_data_traffic_congestion.py，设计依据《交通拥堵提示词设计.md》：
 合计 800 张纯正样本，覆盖 7 大真实道路与城市/高速环境群（S1 城市公园林荫与滨水景观干道 /
 S2 城市信号灯十字与丁字路口 / S3 核心商圈写字楼与住宅街区干道 / S4 城市高架快速路与立交上下匝道 /
 S5 高速公路主线与互通收费区 / S6 跨江跨河大桥与桥头引道 / S7 学校医院园区通勤口与国省道穿镇段）、
-6 类非对称与局部车道拥堵形态（C1 单向潮汐拥堵+对向全部车道空旷 / C2 路口单向进口红灯排队+对向横路空旷 /
-C3 同向仅左转掉头道拥堵+直行与对向空旷 / C4 同向仅右侧出口道拥堵+主道与对向空旷 /
-C5 并道或临停致外侧局部缓行+内侧与对向空旷 / C6 主向双道中度缓行+边道对向疏朗）、
-3 类高空无人机满幅俯拍视角（65~115m：V1 84°~90° 正射垂直俯拍 / V2 68°~78° 陡斜大倾角俯拍 /
-V3 76°~86° 高空广域路网鸟瞰）与 5 类自然光影天气。
-默认输出 $DATA_ROOT/outputs/data_traffic_congestion_v2/（turbo 为 data_traffic_congestion_v2_turbo/，
---small / --count 时自动追加 _nN），与 v1 旧批次及所有既有数据集严格物理隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
+6 类真实交通拥堵与疏导对比形态（C1 单向潮汐重度长龙+对向畅通对比 / C2 双向全车道饱和密集长龙 /
+C3 路口斑马线停止线前红灯积压 / C4 匝道汇入与辅路并道咽喉合流 / C5 转弯或出口专用道溢出+邻道顺畅 /
+C6 路口交叉滞留或临停占道局部梗阻）、3 类高空无人机满幅俯拍视角（V1 84°~90° 正射垂直俯拍 /
+V2 68°~78° 陡斜大倾角俯拍 / V3 76°~86° 高空广域路网鸟瞰）与 5 类自然光影天气。
+默认输出 $DATA_ROOT/outputs/data_traffic_congestion/（turbo 为 data_traffic_congestion_turbo/，
+--small / --count 时自动追加 _nN），与所有既有数据集严格物理隔离，**不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 模型与采样策略（默认原版 Qwen-Image-2.1 base，支持 --variant turbo 加速试跑）：
   - base 默认权重取 $MODEL_BASE（缺省 $DATA_ROOT/models/Qwen-Image-2.1），显式传 num_inference_steps（默认 40 步、不开 CFG）；
@@ -25,8 +24,8 @@ V3 76°~86° 高空广域路网鸟瞰）与 5 类自然光影天气。
 
 用法：
     python scripts/gen_traffic_congestion.py --dry-run          # 看计划、多维配比统计与 7 类场景示例（不加载模型）
-    python scripts/gen_traffic_congestion.py --small            # 试跑：20 张（全覆盖全部维度）→ data_traffic_congestion_v2_n20/
-    python scripts/gen_traffic_congestion.py                    # 全量：800 张 → data_traffic_congestion_v2/
+    python scripts/gen_traffic_congestion.py --small            # 试跑：20 张（全覆盖全部维度）→ data_traffic_congestion_n20/
+    python scripts/gen_traffic_congestion.py                    # 全量：800 张 → data_traffic_congestion/
     python scripts/gen_traffic_congestion.py --seed-salt 2      # 质检淘汰后换种子补图
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
@@ -250,7 +249,7 @@ def export_native_image(image):
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """本任务 v2 与 v1 旧批次及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
+    """本任务 v3 与 v1/v2 旧批次及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio", "data_fire_lane",
@@ -259,35 +258,36 @@ def guard_out_dir(path, variant):
         "data_billboard",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务只写 data_traffic_congestion_v2* 目录。")
+        sys.exit(f"拒绝写入 {path}：本任务只写 data_traffic_congestion_v3* 目录。")
     name = path.name
     if (
         name == "data_traffic_congestion"
         or name.startswith("data_traffic_congestion_n")
         or name.startswith("data_traffic_congestion_turbo")
         or name.startswith("data_traffic_congestion_v1")
+        or name.startswith("data_traffic_congestion_v2")
     ):
-        sys.exit(f"拒绝写入 {path}：这是 v1 旧批次目录，v2 必须写入 data_traffic_congestion_v2* 以免新旧图混写或误跳过。")
+        sys.exit(f"拒绝写入 {path}：这是 v1/v2 旧批次目录，v3 必须写入 data_traffic_congestion_v3* 以免新旧图混写或误跳过。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
     if variant == "base" and "turbo" in name:
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_traffic_congestion_v2"
-        or name.startswith("data_traffic_congestion_v2_n")
+        name == "data_traffic_congestion_v3"
+        or name.startswith("data_traffic_congestion_v3_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_traffic_congestion_v2_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_traffic_congestion_v3_turbo*）。")
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="交通拥堵检测 v2（800 张纯正样本）高空无人机俯拍文生图（Qwen-Image-2.1 base / Turbo）")
+        description="交通拥堵检测（800 张纯正样本）高空无人机俯拍文生图（Qwen-Image-2.1 base / Turbo）")
     ap.add_argument("--variant", choices=("base", "turbo"), default="base",
                     help="base（默认）：原版 40 步、不开 CFG；turbo：沿用权重烘焙的 8 步调度、CFG=1")
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_traffic_congestion_v2（turbo 为 data_traffic_congestion_v2_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_traffic_congestion_v3（turbo 为 data_traffic_congestion_v3_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -340,7 +340,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_traffic_congestion_v2_turbo" if is_turbo else "data_traffic_congestion_v2"
+        dir_name = "data_traffic_congestion_v3_turbo" if is_turbo else "data_traffic_congestion_v3"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
