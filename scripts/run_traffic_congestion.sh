@@ -10,9 +10,9 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_traffic_congestion.sh --small                  # 试跑：20 张（base 40步）→ data_traffic_congestion_v3_n20/
-#   bash scripts/run_traffic_congestion.sh                          # 全量：800 张（base 40步）→ data_traffic_congestion_v3/
-#   bash scripts/run_traffic_congestion.sh --variant turbo --small  # Turbo 加速试跑 → data_traffic_congestion_v3_turbo_n20/
+#   bash scripts/run_traffic_congestion.sh --small                  # 试跑：20 张（base 40步）→ data_traffic_congestion_v4_n20/
+#   bash scripts/run_traffic_congestion.sh                          # 全量：800 张（base 40步）→ data_traffic_congestion_v4/
+#   bash scripts/run_traffic_congestion.sh --variant turbo --small  # Turbo 加速试跑 → data_traffic_congestion_v4_turbo_n20/
 #   N=3 bash scripts/run_traffic_congestion.sh                      # 用 3 张卡
 #   bash scripts/run_traffic_congestion.sh --seed-salt 2            # 补图换种子
 #   MODEL_BASE=/data_1/.../models/Qwen-Image-2.1 bash scripts/run_traffic_congestion.sh --small

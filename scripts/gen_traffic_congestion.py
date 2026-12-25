@@ -249,7 +249,7 @@ def export_native_image(image):
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """本任务 v3 与 v1/v2 旧批次及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
+    """本任务 v4 与 v1~v3 旧批次及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio", "data_fire_lane",
@@ -258,7 +258,7 @@ def guard_out_dir(path, variant):
         "data_billboard",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务只写 data_traffic_congestion_v3* 目录。")
+        sys.exit(f"拒绝写入 {path}：本任务只写 data_traffic_congestion_v4* 目录。")
     name = path.name
     if (
         name == "data_traffic_congestion"
@@ -266,28 +266,29 @@ def guard_out_dir(path, variant):
         or name.startswith("data_traffic_congestion_turbo")
         or name.startswith("data_traffic_congestion_v1")
         or name.startswith("data_traffic_congestion_v2")
+        or name.startswith("data_traffic_congestion_v3")
     ):
-        sys.exit(f"拒绝写入 {path}：这是 v1/v2 旧批次目录，v3 必须写入 data_traffic_congestion_v3* 以免新旧图混写或误跳过。")
+        sys.exit(f"拒绝写入 {path}：这是 v1~v3 旧批次目录，v4 必须写入 data_traffic_congestion_v4* 以免新旧图混写或误跳过。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
     if variant == "base" and "turbo" in name:
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_traffic_congestion_v3"
-        or name.startswith("data_traffic_congestion_v3_n")
+        name == "data_traffic_congestion_v4"
+        or name.startswith("data_traffic_congestion_v4_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_traffic_congestion_v3_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_traffic_congestion_v4_turbo*）。")
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="交通拥堵检测（800 张纯正样本）高空无人机俯拍文生图（Qwen-Image-2.1 base / Turbo）")
+        description="交通拥堵检测 v4（800 张纯正样本）高空无人机俯拍文生图（Qwen-Image-2.1 base / Turbo）")
     ap.add_argument("--variant", choices=("base", "turbo"), default="base",
                     help="base（默认）：原版 40 步、不开 CFG；turbo：沿用权重烘焙的 8 步调度、CFG=1")
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_traffic_congestion_v3（turbo 为 data_traffic_congestion_v3_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_traffic_congestion_v4（turbo 为 data_traffic_congestion_v4_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -340,7 +341,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_traffic_congestion_v3_turbo" if is_turbo else "data_traffic_congestion_v3"
+        dir_name = "data_traffic_congestion_v4_turbo" if is_turbo else "data_traffic_congestion_v4"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
