@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""人员倒地检测（100 张）与人行道车辆占用（100 张）无人机低空俯拍文生图（Qwen-Image-2.1 base / Turbo）
+"""人员倒地检测（100 张）与人行道车辆占用（100 张）无人机高空俯拍文生图 v2（Qwen-Image-2.1 base / Turbo）
 
-提示词数据在 prompts/prompt_data_fall_sidewalk.py，设计依据《人员倒地与人行道违停提示词设计.md》：
+提示词数据在 prompts/prompt_data_fall_sidewalk.py（v2），设计依据《人员倒地与人行道违停提示词设计.md》：
 合计 200 张高多样性纯正样本，覆盖两大城市公共安全与治理检测任务：
-  - person_fall       人员倒地检测（100 张：8 大公共区域场景 × 6 类突发倒地姿态 × 4 类低空俯视视角 × 5 类光照天气）
-  - sidewalk_parking  人行道车辆占用（100 张：8 大城乡街道人行道场景 × 6 类违停占道形态 × 4 类低空/中低空俯视视角 × 5 类光照天气）
+  - person_fall       人员倒地检测（100 张：8 大原创公共场景 × 6 类突发倒地姿态 × 4 类 40~52m 高空俯拍视角 × 5 类光照）
+  - sidewalk_parking  人行道车辆占用（100 张：8 大城乡街道场景 × 6 类 1~2 辆稀疏违停形态 × 4 类 40~55m 高空俯拍视角 × 5 类光照）
 
-默认输出 $DATA_ROOT/outputs/data_fall_sidewalk/（turbo 为 data_fall_sidewalk_turbo/，
---small / --count 时自动追加 _nN），与所有既有数据集严格物理隔离，
+默认输出 $DATA_ROOT/outputs/data_fall_sidewalk_v2/（turbo 为 data_fall_sidewalk_v2_turbo/，
+--small / --count 时自动追加 _nN），与旧版 data_fall_sidewalk/ 及所有既有数据集严格物理隔离，
 **不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 模型与采样策略（默认原版 Qwen-Image-2.1 base，支持 --variant turbo 加速试跑）：
@@ -23,11 +23,11 @@ OOM 时不再降级 tiling：清缓存原样重试一次，仍 OOM 则记 .fail 
 用法：
     python scripts/gen_fall_sidewalk.py --dry-run                        # 看全量 200 张计划、多维配比与示例（不加载模型）
     python scripts/gen_fall_sidewalk.py --small --dry-run                # 看每类 10 张（共 20 张）试跑计划
-    python scripts/gen_fall_sidewalk.py --small                          # 试跑：每类 10 张（base 40步）→ data_fall_sidewalk_n10/
+    python scripts/gen_fall_sidewalk.py --small                          # 试跑：每类 10 张（base 40步）→ data_fall_sidewalk_v2_n10/
     python scripts/gen_fall_sidewalk.py --task person_fall --small       # 只试跑人员倒地 10 张
     python scripts/gen_fall_sidewalk.py --task sidewalk_parking --small  # 只试跑人行道违停 10 张
-    python scripts/gen_fall_sidewalk.py                                  # 全量：每类 100 张，共 200 张 → data_fall_sidewalk/
-    python scripts/gen_fall_sidewalk.py --variant turbo --small          # Turbo 试跑 → data_fall_sidewalk_turbo_n10/
+    python scripts/gen_fall_sidewalk.py                                  # 全量：每类 100 张，共 200 张 → data_fall_sidewalk_v2/
+    python scripts/gen_fall_sidewalk.py --variant turbo --small          # Turbo 试跑 → data_fall_sidewalk_v2_turbo_n10/
     python scripts/gen_fall_sidewalk.py --seed-salt 2                    # 质检淘汰后换种子补图
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
@@ -277,7 +277,7 @@ def export_native_image(image):
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """本任务与所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
+    """本任务 v2 与旧版 v1 及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio",
@@ -287,28 +287,30 @@ def guard_out_dir(path, variant):
         "data_traffic_congestion", "data_billboard",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务只写 data_fall_sidewalk* 目录，避免与其他任务混写。")
+        sys.exit(f"拒绝写入 {path}：本任务 v2 只写 data_fall_sidewalk_v2* 目录，避免与其他任务混写。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
     name = path.name
+    if name == "data_fall_sidewalk" or name.startswith(("data_fall_sidewalk_n", "data_fall_sidewalk_turbo")):
+        sys.exit(f"拒绝写入 {path}：v2 产物必须与旧版 v1 隔离（默认 data_fall_sidewalk_v2*）。")
     if variant == "base" and "turbo" in name:
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_fall_sidewalk"
-        or name.startswith("data_fall_sidewalk_n")
+        name == "data_fall_sidewalk_v2"
+        or name.startswith("data_fall_sidewalk_v2_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_fall_sidewalk_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_fall_sidewalk_v2_turbo*）。")
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="人员倒地检测（100 张）与人行道车辆占用（100 张）低空俯拍文生图（Qwen-Image-2.1 base / Turbo）")
+        description="人员倒地检测（100 张）与人行道车辆占用（100 张）高空俯拍文生图 v2（Qwen-Image-2.1 base / Turbo）")
     ap.add_argument("--variant", choices=("base", "turbo"), default="base",
                     help="base（默认）：原版 40 步、不开 CFG；turbo：沿用权重烘焙的 8 步调度、CFG=1")
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_fall_sidewalk（turbo 为 data_fall_sidewalk_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_fall_sidewalk_v2（turbo 为 data_fall_sidewalk_v2_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -350,7 +352,7 @@ def main():
         sys.exit("原版 Qwen-Image-2.1 权重无 sample_sigmas，--steps 必须大于 0（推荐 40）")
     if args.true_cfg_scale > 1.0 and not args.negative_prompt.strip():
         sys.exit("--true-cfg-scale>1 必须同时给 --negative-prompt，否则 CFG 没有负向分支")
-    log_tag = "fall_sidewalk_turbo" if is_turbo else "fall_sidewalk_base"
+    log_tag = "fall_sidewalk_v2_turbo" if is_turbo else "fall_sidewalk_v2_base"
 
     counts = counts_for(args.small, args.count)
     plan = build_plan(args.task, counts, args.seed_salt)
@@ -362,7 +364,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_fall_sidewalk_turbo" if is_turbo else "data_fall_sidewalk"
+        dir_name = "data_fall_sidewalk_v2_turbo" if is_turbo else "data_fall_sidewalk_v2"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:

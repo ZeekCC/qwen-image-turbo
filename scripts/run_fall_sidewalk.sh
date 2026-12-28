@@ -10,11 +10,11 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_fall_sidewalk.sh --small                        # 试跑：每类 10 张，共 20 张（base 40步）→ data_fall_sidewalk_n10/
-#   bash scripts/run_fall_sidewalk.sh                                # 全量：每类 100 张，共 200 张 → data_fall_sidewalk/
+#   bash scripts/run_fall_sidewalk.sh --small                        # 试跑：每类 10 张，共 20 张（base 40步）→ data_fall_sidewalk_v2_n10/
+#   bash scripts/run_fall_sidewalk.sh                                # 全量：每类 100 张，共 200 张 → data_fall_sidewalk_v2/
 #   bash scripts/run_fall_sidewalk.sh --task person_fall             # 只跑人员倒地（100 张）
 #   bash scripts/run_fall_sidewalk.sh --task sidewalk_parking        # 只跑人行道车辆占用（100 张）
-#   bash scripts/run_fall_sidewalk.sh --variant turbo --small        # Turbo 试跑 → data_fall_sidewalk_turbo_n10/
+#   bash scripts/run_fall_sidewalk.sh --variant turbo --small        # Turbo 试跑 → data_fall_sidewalk_v2_turbo_n10/
 #   N=3 bash scripts/run_fall_sidewalk.sh                            # 用 3 张卡
 #   bash scripts/run_fall_sidewalk.sh --seed-salt 2                  # 补图换种子
 #
@@ -92,7 +92,7 @@ done < <(printf '%s\n' "$INFO" | grep '^EXPECTED_')
 if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ -z "$MODEL" ] || [ "${#TASK_EXPECTED[@]}" -eq 0 ]; then
     echo "解析计划失败（缺少总数、输出目录、模型路径或类别数量）"; exit 1
 fi
-[ -z "$LOG_TAG" ] && LOG_TAG="fall_sidewalk_base"
+[ -z "$LOG_TAG" ] && LOG_TAG="fall_sidewalk_v2_base"
 if [ ! -f "$MODEL/model_index.json" ]; then
     echo "模型目录不对：$MODEL（需要 diffusers 目录格式权重，含 model_index.json）"
     echo "base 默认在 \$DATA_ROOT/models/Qwen-Image-2.1，turbo 默认在 \$DATA_ROOT/models/Qwen-Image-2.1-Turbo"
