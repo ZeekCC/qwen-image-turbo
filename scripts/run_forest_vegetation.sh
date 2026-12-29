@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 森林着火痕迹检测（1400 张）与植被提取检测（1400 张）动态多卡 supervisor v1（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
+# 森林着火痕迹检测（1400 张，v2 跨地域多山型）与植被提取检测（1400 张）动态多卡 supervisor v2（默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
 #
 # 工作方式：
 #   1. 从 gen_forest_vegetation.py --dry-run 解析计划总数、每类张数、输出目录、模型路径与日志标签；
@@ -10,11 +10,11 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_forest_vegetation.sh --small                            # 试跑：每类 15 张，共 30 张（base 40步）→ data_forest_vegetation_v1_n15/
-#   bash scripts/run_forest_vegetation.sh                                    # 全量：每类 1400 张，共 2800 张 → data_forest_vegetation_v1/
-#   bash scripts/run_forest_vegetation.sh --task forest_fire_trace           # 只跑森林着火痕迹检测（1400 张）
+#   bash scripts/run_forest_vegetation.sh --small                            # 试跑：每类 15 张，共 30 张（base 40步）→ data_forest_vegetation_v2_n15/
+#   bash scripts/run_forest_vegetation.sh                                    # 全量：每类 1400 张，共 2800 张 → data_forest_vegetation_v2/
+#   bash scripts/run_forest_vegetation.sh --task forest_fire_trace           # 只跑森林着火痕迹检测（1400 张，v2）
 #   bash scripts/run_forest_vegetation.sh --task vegetation_extraction       # 只跑植被提取检测（1400 张）
-#   bash scripts/run_forest_vegetation.sh --variant turbo --small            # Turbo 试跑 → data_forest_vegetation_v1_turbo_n15/
+#   bash scripts/run_forest_vegetation.sh --variant turbo --small            # Turbo 试跑 → data_forest_vegetation_v2_turbo_n15/
 #   N=3 bash scripts/run_forest_vegetation.sh                                # 用 3 张卡
 #   bash scripts/run_forest_vegetation.sh --seed-salt 2                      # 补图换种子
 #
@@ -92,7 +92,7 @@ done < <(printf '%s\n' "$INFO" | grep '^EXPECTED_')
 if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ -z "$MODEL" ] || [ "${#TASK_EXPECTED[@]}" -eq 0 ]; then
     echo "解析计划失败（缺少总数、输出目录、模型路径或类别数量）"; exit 1
 fi
-[ -z "$LOG_TAG" ] && LOG_TAG="forest_vegetation_v1_base"
+[ -z "$LOG_TAG" ] && LOG_TAG="forest_vegetation_v2_base"
 if [ ! -f "$MODEL/model_index.json" ]; then
     echo "模型目录不对：$MODEL（需要 diffusers 目录格式权重，含 model_index.json）"
     echo "base 默认在 \$DATA_ROOT/models/Qwen-Image-2.1，turbo 默认在 \$DATA_ROOT/models/Qwen-Image-2.1-Turbo"
