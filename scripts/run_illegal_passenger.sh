@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 两轮车违法载人（700 张）与三轮车违法载人（700 张）动态多卡 supervisor v1（合计 1400 张，默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
+# 两轮车违法载人（700 张）与三轮车违法载人（700 张）动态多卡 supervisor v2（合计 1400 张，默认 Qwen-Image-2.1 原版 base 40 步，支持 --variant turbo）。
 #
 # 工作方式：
 #   1. 从 gen_illegal_passenger.py --dry-run 解析计划总数、每类张数、输出目录、模型路径与日志标签；
@@ -10,11 +10,11 @@
 #      （最多 MAX_ROUNDS 轮，防止确定性错误死循环）。
 #
 # 用法：
-#   bash scripts/run_illegal_passenger.sh --small                              # 试跑：每类 15 张，共 30 张（base 40步）→ data_illegal_passenger_v1_n15/
-#   bash scripts/run_illegal_passenger.sh                                      # 全量：两类各 700 张，共 1400 张 → data_illegal_passenger_v1/
+#   bash scripts/run_illegal_passenger.sh --small                              # 试跑：每类 15 张，共 30 张（base 40步）→ data_illegal_passenger_v2_n15/
+#   bash scripts/run_illegal_passenger.sh                                      # 全量：两类各 700 张，共 1400 张 → data_illegal_passenger_v2/
 #   bash scripts/run_illegal_passenger.sh --task two_wheeler_overload          # 只跑两轮车违法载人（700 张）
 #   bash scripts/run_illegal_passenger.sh --task tricycle_overload             # 只跑三轮车违法载人（700 张）
-#   bash scripts/run_illegal_passenger.sh --variant turbo --small              # Turbo 试跑 → data_illegal_passenger_v1_turbo_n15/
+#   bash scripts/run_illegal_passenger.sh --variant turbo --small              # Turbo 试跑 → data_illegal_passenger_v2_turbo_n15/
 #   N=3 bash scripts/run_illegal_passenger.sh                                  # 用 3 张卡
 #   bash scripts/run_illegal_passenger.sh --seed-salt 2                        # 补图换种子
 #
@@ -92,7 +92,7 @@ done < <(printf '%s\n' "$INFO" | grep '^EXPECTED_')
 if [ -z "$EXPECTED" ] || [ -z "$OUT_DIR" ] || [ -z "$MODEL" ] || [ "${#TASK_EXPECTED[@]}" -eq 0 ]; then
     echo "解析计划失败（缺少总数、输出目录、模型路径或类别数量）"; exit 1
 fi
-[ -z "$LOG_TAG" ] && LOG_TAG="illegal_passenger_v1_base"
+[ -z "$LOG_TAG" ] && LOG_TAG="illegal_passenger_v2_base"
 if [ ! -f "$MODEL/model_index.json" ]; then
     echo "模型目录不对：$MODEL（需要 diffusers 目录格式权重，含 model_index.json）"
     echo "base 默认在 \$DATA_ROOT/models/Qwen-Image-2.1，turbo 默认在 \$DATA_ROOT/models/Qwen-Image-2.1-Turbo"
