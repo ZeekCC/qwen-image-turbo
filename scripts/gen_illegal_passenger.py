@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""两轮车违法载人（700 张）与三轮车违法载人（700 张）无人机中空陡斜俯拍文生图 v3（两段式三轮骨架修复 + 28~34m 高清像素尺度版，Qwen-Image-2.1 base / Turbo）
+"""两轮车违法载人（700 张）与三轮车违法载人（700 张）无人机中空陡斜俯拍文生图 v4（基于 v2 精确基线：三轮两段式骨架修复 + 两轮靠路边且含驾共 3 人，Qwen-Image-2.1 base / Turbo）
 
-提示词数据在 prompts/prompt_data_illegal_passenger.py（v3），设计依据《两轮车和三轮车违法载人提示词设计.md》：
-合计 1400 张高多样性纯正样本，严格隔离两大违法载人检测任务：
-  - two_wheeler_overload  两轮车违法载人检测（700 张：严格 ≥3 人同乘，1:1 航拍尺度，8 大高发道路场景 × 6 类超员形态 × 4 档 28~34m/58°~66° 统一陡俯视角 × 5 类真实自然光影）
-  - tricycle_overload     三轮车违法载人检测（700 张：严格 ≥2 人同乘，前后两段式三轮机械骨架+一体式前半棚，8 大高发道路与院坪场景 × 6 类违法载人形态 × 4 档 28~34m/58°~66° 统一陡俯视角 × 5 类真实自然光影）
+提示词数据在 prompts/prompt_data_illegal_passenger.py（v4），设计依据《两轮车和三轮车违法载人提示词设计.md》：
+严格保留 v2（4425908）的 `32~40m / 58°~68°` 越顶陡俯高度与 1:1 真实比例尺，合计 1400 张纯正样本：
+  - two_wheeler_overload  两轮车违法载人检测（700 张：100% 靠路边/非机动车道行驶 + 含驾驶人严格总共 3 人，8 大高发道路场景 × 6 类形态 × 4 档 32~40m/58°~68° 陡俯视角 × 5 类真实自然光影）
+  - tricycle_overload     三轮车违法载人检测（700 张：严格 ≥2 人同乘，前后两段式三轮骨架与一体式前半棚消除澡盆/悬浮顶畸变，8 大高发道路与院坪场景 × 6 类形态 × 4 档 32~40m/58°~68° 陡俯视角 × 5 类真实自然光影）
 
-默认输出 $DATA_ROOT/outputs/data_illegal_passenger_v3/（turbo 为 data_illegal_passenger_v3_turbo/，
---small / --count 时自动追加 _nN），与旧版 v1/v2 及所有既有数据集严格物理隔离，
+默认输出 $DATA_ROOT/outputs/data_illegal_passenger_v4/（turbo 为 data_illegal_passenger_v4_turbo/，
+--small / --count 时自动追加 _nN），与旧版 v1~v3 及所有既有数据集严格物理隔离，
 **不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 模型与采样策略（默认原版 Qwen-Image-2.1 base，支持 --variant turbo 加速试跑）：
@@ -23,11 +23,11 @@ OOM 时不再降级 tiling：清缓存原样重试一次，仍 OOM 则记 .fail 
 用法：
     python scripts/gen_illegal_passenger.py --dry-run                             # 看全量 1400 张计划、多维配比与示例（不加载模型）
     python scripts/gen_illegal_passenger.py --small --dry-run                     # 看每类 15 张（共 30 张）试跑计划
-    python scripts/gen_illegal_passenger.py --small                               # 试跑：每类 15 张（base 40步）→ data_illegal_passenger_v3_n15/
+    python scripts/gen_illegal_passenger.py --small                               # 试跑：每类 15 张（base 40步）→ data_illegal_passenger_v4_n15/
     python scripts/gen_illegal_passenger.py --task two_wheeler_overload --small   # 只试跑两轮车违法载人 15 张
     python scripts/gen_illegal_passenger.py --task tricycle_overload --small      # 只试跑三轮车违法载人 15 张
-    python scripts/gen_illegal_passenger.py                                       # 全量：两类各 700 张，共 1400 张 → data_illegal_passenger_v3/
-    python scripts/gen_illegal_passenger.py --variant turbo --small               # Turbo 试跑 → data_illegal_passenger_v3_turbo_n15/
+    python scripts/gen_illegal_passenger.py                                       # 全量：两类各 700 张，共 1400 张 → data_illegal_passenger_v4/
+    python scripts/gen_illegal_passenger.py --variant turbo --small               # Turbo 试跑 → data_illegal_passenger_v4_turbo_n15/
     python scripts/gen_illegal_passenger.py --seed-salt 2                         # 质检淘汰后换种子补图
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
@@ -278,7 +278,7 @@ def export_native_image(image):
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """本任务 v3 与旧版 v1/v2 及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
+    """本任务 v4 与旧版 v1~v3 及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio",
@@ -289,32 +289,36 @@ def guard_out_dir(path, variant):
         "data_fall_sidewalk", "data_forest_vegetation",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务 v3 只写 data_illegal_passenger_v3* 目录，避免与其他任务混写。")
+        sys.exit(f"拒绝写入 {path}：本任务 v4 只写 data_illegal_passenger_v4* 目录，避免与其他任务混写。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
     name = path.name
-    if name in ("data_illegal_passenger", "data_illegal_passenger_v1", "data_illegal_passenger_v2") or name.startswith(
-        ("data_illegal_passenger_n", "data_illegal_passenger_turbo", "data_illegal_passenger_v1_", "data_illegal_passenger_v2_")
-    ):
-        sys.exit(f"拒绝写入 {path}：v3 产物必须与旧版 v1/v2 隔离（默认 data_illegal_passenger_v3*）。")
+    if name in (
+        "data_illegal_passenger", "data_illegal_passenger_v1",
+        "data_illegal_passenger_v2", "data_illegal_passenger_v3",
+    ) or name.startswith((
+        "data_illegal_passenger_n", "data_illegal_passenger_turbo",
+        "data_illegal_passenger_v1_", "data_illegal_passenger_v2_", "data_illegal_passenger_v3_",
+    )):
+        sys.exit(f"拒绝写入 {path}：v4 产物必须与旧版 v1~v3 隔离（默认 data_illegal_passenger_v4*）。")
     if variant == "base" and "turbo" in name:
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_illegal_passenger_v3"
-        or name.startswith("data_illegal_passenger_v3_n")
+        name == "data_illegal_passenger_v4"
+        or name.startswith("data_illegal_passenger_v4_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_illegal_passenger_v3_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_illegal_passenger_v4_turbo*）。")
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="两轮车违法载人（700 张）与三轮车违法载人（700 张）无人机中空陡斜俯拍文生图 v3（Qwen-Image-2.1 base / Turbo）")
+        description="两轮车违法载人（700 张）与三轮车违法载人（700 张）无人机中空陡斜俯拍文生图 v4（Qwen-Image-2.1 base / Turbo）")
     ap.add_argument("--variant", choices=("base", "turbo"), default="base",
                     help="base（默认）：原版 40 步、不开 CFG；turbo：沿用权重烘焙的 8 步调度、CFG=1")
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_illegal_passenger_v3（turbo 为 data_illegal_passenger_v3_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_illegal_passenger_v4（turbo 为 data_illegal_passenger_v4_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -356,7 +360,7 @@ def main():
         sys.exit("原版 Qwen-Image-2.1 权重无 sample_sigmas，--steps 必须大于 0（推荐 40）")
     if args.true_cfg_scale > 1.0 and not args.negative_prompt.strip():
         sys.exit("--true-cfg-scale>1 必须同时给 --negative-prompt，否则 CFG 没有负向分支")
-    log_tag = "illegal_passenger_v3_turbo" if is_turbo else "illegal_passenger_v3_base"
+    log_tag = "illegal_passenger_v4_turbo" if is_turbo else "illegal_passenger_v4_base"
 
     counts = counts_for(args.small, args.count)
     plan = build_plan(args.task, counts, args.seed_salt)
@@ -368,7 +372,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_illegal_passenger_v3_turbo" if is_turbo else "data_illegal_passenger_v3"
+        dir_name = "data_illegal_passenger_v4_turbo" if is_turbo else "data_illegal_passenger_v4"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
