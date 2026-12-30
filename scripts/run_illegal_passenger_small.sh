@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 两轮车违法载人与三轮车违法载人 v2 小批量试跑脚本（每类 15 张，共 30 张；每类前 15 张 100% 覆盖全部 8 场景 × 6 载人形态 × 4 视角 × 5 光照）。
+# 两轮车违法载人与三轮车违法载人 v3 小批量试跑脚本（每类 15 张，共 30 张；每类前 15 张 100% 覆盖全部 8 场景 × 6 载人形态 × 4 视角 × 5 光照）。
 #
 # 默认使用原版 Qwen-Image-2.1（base，40 步、不开 CFG，原生 1920×1088 裁边导出 1920×1080，不叠加锐化），
-# 写入隔离目录 $DATA_ROOT/outputs/data_illegal_passenger_v2_n15/；
-# 传 --variant turbo 时写入 $DATA_ROOT/outputs/data_illegal_passenger_v2_turbo_n15/。
+# 写入隔离目录 $DATA_ROOT/outputs/data_illegal_passenger_v3_n15/；
+# 传 --variant turbo 时写入 $DATA_ROOT/outputs/data_illegal_passenger_v3_turbo_n15/。
 #
 # 用法：
 #   bash scripts/run_illegal_passenger_small.sh                             # 默认 2 张空闲卡，base 跑两类各 15 张（共 30 张）
@@ -25,10 +25,10 @@ if [ -f "$SCRIPT_DIR/env.local.sh" ]; then
 fi
 
 DATA_ROOT="${DATA_ROOT:-/data_1/shixi/shixi_gaoang}"
-DEFAULT_PILOT="$DATA_ROOT/outputs/data_illegal_passenger_v2_n15"
+DEFAULT_PILOT="$DATA_ROOT/outputs/data_illegal_passenger_v3_n15"
 for arg in "$@"; do
     if [ "$arg" = "turbo" ] || [ "$arg" = "--variant=turbo" ]; then
-        DEFAULT_PILOT="$DATA_ROOT/outputs/data_illegal_passenger_v2_turbo_n15"
+        DEFAULT_PILOT="$DATA_ROOT/outputs/data_illegal_passenger_v3_turbo_n15"
         break
     fi
 done
