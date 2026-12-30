@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""森林着火痕迹检测（1400 张，v2 跨地域多山型升级）与植被提取检测（1400 张）无人机航测文生图 v2（Qwen-Image-2.1 base / Turbo）
+"""森林着火痕迹检测（1400 张，v3 聚焦一两座山头+跨地域多山型+精刻灼火细节）与植被提取检测（1400 张）无人机航测文生图 v3（Qwen-Image-2.1 base / Turbo）
 
-提示词数据在 prompts/prompt_data_forest_vegetation.py（v2），设计依据《森林着火痕迹与植被提取提示词设计.md》：
+提示词数据在 prompts/prompt_data_forest_vegetation.py（v3），设计依据《森林着火痕迹与植被提取提示词设计.md》：
 合计 2800 张高多样性纯正样本，严格隔离两大遥感/航测检测任务：
-  - forest_fire_trace      森林着火痕迹检测（1400 张，v2：南方/北方/中原/高原 8 大地域山型与复杂林相 × 6 大过火迹地形态 × 4 档广域斜俯至正射视角 × 5 类清澈无雾立体光影）
+  - forest_fire_trace      森林着火痕迹检测（1400 张，v3：聚焦一两座山头 48~135m 无人机俯拍 × 南方/北方/中原/高原 8 大地域微地貌 × 6 大高精度灼火形态 × 5 类清澈无雾自然光影）
   - vegetation_extraction  植被提取检测（1400 张，沿用 v1：8 大城郊与生态地物场景 × 6 大植被空间分布形态 × 4 档高空斜俯至正射视角 × 5 类低饱和大疆航测光影）
 
-默认输出 $DATA_ROOT/outputs/data_forest_vegetation_v2/（turbo 为 data_forest_vegetation_v2_turbo/，
---small / --count 时自动追加 _nN），与旧版 data_forest_vegetation_v1、data_second_batch 及所有既有数据集严格物理隔离，
+默认输出 $DATA_ROOT/outputs/data_forest_vegetation_v3/（turbo 为 data_forest_vegetation_v3_turbo/，
+--small / --count 时自动追加 _nN），与旧版 data_forest_vegetation_v1/v2、data_second_batch 及所有既有数据集严格物理隔离，
 **不写任何元数据**，断点续跑只看目标 PNG 是否已存在。
 
 模型与采样策略（默认原版 Qwen-Image-2.1 base，支持 --variant turbo 加速试跑）：
@@ -23,11 +23,11 @@ OOM 时不再降级 tiling：清缓存原样重试一次，仍 OOM 则记 .fail 
 用法：
     python scripts/gen_forest_vegetation.py --dry-run                             # 看全量 2800 张计划、多维配比与示例（不加载模型）
     python scripts/gen_forest_vegetation.py --small --dry-run                     # 看每类 15 张（共 30 张）试跑计划
-    python scripts/gen_forest_vegetation.py --small                               # 试跑：每类 15 张（base 40步）→ data_forest_vegetation_v2_n15/
-    python scripts/gen_forest_vegetation.py --task forest_fire_trace --small      # 只试跑森林着火痕迹 v2 15 张
+    python scripts/gen_forest_vegetation.py --small                               # 试跑：每类 15 张（base 40步）→ data_forest_vegetation_v3_n15/
+    python scripts/gen_forest_vegetation.py --task forest_fire_trace --small      # 只试跑森林着火痕迹 v3 15 张
     python scripts/gen_forest_vegetation.py --task vegetation_extraction --small  # 只试跑植被提取检测 15 张
-    python scripts/gen_forest_vegetation.py                                       # 全量：每类 1400 张，共 2800 张 → data_forest_vegetation_v2/
-    python scripts/gen_forest_vegetation.py --variant turbo --small               # Turbo 试跑 → data_forest_vegetation_v2_turbo_n15/
+    python scripts/gen_forest_vegetation.py                                       # 全量：每类 1400 张，共 2800 张 → data_forest_vegetation_v3/
+    python scripts/gen_forest_vegetation.py --variant turbo --small               # Turbo 试跑 → data_forest_vegetation_v3_turbo_n15/
     python scripts/gen_forest_vegetation.py --seed-salt 2                         # 质检淘汰后换种子补图
 
 多卡（推荐用 supervisor，动态挑卡、卡不够自动换卡、已出 PNG 自动跳过）：
@@ -278,7 +278,7 @@ def export_native_image(image):
 # ---------------------------------------------------------------- 主流程
 
 def guard_out_dir(path, variant):
-    """本任务 v2 与旧版 v1、data_second_batch 及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
+    """本任务 v3 与旧版 v1/v2、data_second_batch 及所有既有数据集严格物理隔离，base 与 turbo 之间也强制隔离。"""
     blocked = (
         "dataset_", "data_v3", "data_second_batch",
         "data_banner_guardrail", "data_ai_studio",
@@ -287,30 +287,31 @@ def guard_out_dir(path, variant):
         "data_slope_hazard", "data_road_marking_blur",
         "data_traffic_congestion", "data_billboard",
         "data_fall_sidewalk", "data_forest_vegetation_v1",
+        "data_forest_vegetation_v2",
     )
     if any(part.startswith(blocked) for part in path.parts):
-        sys.exit(f"拒绝写入 {path}：本任务 v2 只写 data_forest_vegetation_v2* 目录，避免与旧版 v1 或其他任务混写。")
+        sys.exit(f"拒绝写入 {path}：本任务 v3 只写 data_forest_vegetation_v3* 目录，避免与旧版 v1/v2 或其他任务混写。")
     if path.is_dir() and any(path.glob("metadata_shard*.jsonl")):
         sys.exit(f"拒绝写入 {path}：检测到其他版本的元数据文件，请使用独立输出目录。")
     name = path.name
     if variant == "base" and "turbo" in name:
         sys.exit(f"拒绝写入 {path}：base 产物不能写进 turbo 目录。")
     if variant == "turbo" and (
-        name == "data_forest_vegetation_v2"
-        or name.startswith("data_forest_vegetation_v2_n")
+        name == "data_forest_vegetation_v3"
+        or name.startswith("data_forest_vegetation_v3_n")
     ):
-        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_forest_vegetation_v2_turbo*）。")
+        sys.exit(f"拒绝写入 {path}：turbo 产物必须与 base 隔离（默认 data_forest_vegetation_v3_turbo*）。")
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="森林着火痕迹检测（1400 张，v2）与植被提取检测（1400 张）无人机航测文生图 v2（Qwen-Image-2.1 base / Turbo）")
+        description="森林着火痕迹检测（1400 张，v3）与植被提取检测（1400 张）无人机航测文生图 v3（Qwen-Image-2.1 base / Turbo）")
     ap.add_argument("--variant", choices=("base", "turbo"), default="base",
                     help="base（默认）：原版 40 步、不开 CFG；turbo：沿用权重烘焙的 8 步调度、CFG=1")
     ap.add_argument("--model", default=None,
                     help="默认按 --variant 取 $MODEL_BASE（base）或 $MODEL（turbo）")
     ap.add_argument("--out", default=None,
-                    help="默认 $DATA_ROOT/outputs/data_forest_vegetation_v2（turbo 为 data_forest_vegetation_v2_turbo）；"
+                    help="默认 $DATA_ROOT/outputs/data_forest_vegetation_v3（turbo 为 data_forest_vegetation_v3_turbo）；"
                          "--small / --count 时追加 _nN")
     ap.add_argument("--steps", type=int, default=None,
                     help="base 默认 40（必须 >0）；turbo 默认 0（不传，保持权重烘焙 8 步调度）")
@@ -352,7 +353,7 @@ def main():
         sys.exit("原版 Qwen-Image-2.1 权重无 sample_sigmas，--steps 必须大于 0（推荐 40）")
     if args.true_cfg_scale > 1.0 and not args.negative_prompt.strip():
         sys.exit("--true-cfg-scale>1 必须同时给 --negative-prompt，否则 CFG 没有负向分支")
-    log_tag = "forest_vegetation_v2_turbo" if is_turbo else "forest_vegetation_v2_base"
+    log_tag = "forest_vegetation_v3_turbo" if is_turbo else "forest_vegetation_v3_base"
 
     counts = counts_for(args.small, args.count)
     plan = build_plan(args.task, counts, args.seed_salt)
@@ -364,7 +365,7 @@ def main():
     if args.out:
         out_root = Path(args.out).expanduser()
     else:
-        dir_name = "data_forest_vegetation_v2_turbo" if is_turbo else "data_forest_vegetation_v2"
+        dir_name = "data_forest_vegetation_v3_turbo" if is_turbo else "data_forest_vegetation_v3"
         out_root = Path(data_root()) / "outputs" / dir_name
         uniform = args.small or (args.count and args.count != PD.COUNTS[PD.TASKS[0]])
         if uniform:
